@@ -17,7 +17,6 @@ import { clampPercent, formatNumber, formatShortDate } from "@/lib/format";
 import {
   buildObservedTdeeModel,
   formatTdeeRange,
-  formatWhoopBarLabel,
   TDEE_WINDOW_DAYS,
 } from "@/lib/observed-tdee";
 import type { DietDashboardView } from "@/lib/types";
@@ -706,8 +705,16 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
         for (const chart of created) {
           try {
             const parent = chart.canvas.parentElement;
+            const viewport = chart.canvas.closest(".chart-plot-viewport");
             const width = Math.floor(parent?.clientWidth ?? 0);
-            const height = Math.floor(parent?.clientHeight ?? 0);
+            let height = Math.floor(parent?.clientHeight ?? 0);
+            if (
+              scrollable &&
+              viewport instanceof HTMLElement &&
+              viewport.clientHeight > height + 1
+            ) {
+              height = Math.floor(viewport.clientHeight);
+            }
             if (width < 2 || height < 2) {
               waiting = true;
               continue;
@@ -755,6 +762,8 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       });
       for (const chart of created) {
         if (chart.canvas.parentElement) observer.observe(chart.canvas.parentElement);
+        const viewport = chart.canvas.closest(".chart-plot-viewport");
+        if (viewport instanceof HTMLElement) observer.observe(viewport);
         seen.observe(chart.canvas);
       }
       // A hidden tab is display:none, so its canvas is 0×0 until the tab is shown.
@@ -1305,7 +1314,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
             },
             y: {
               min: 1800,
-              max: 3600,
+              max: 3200,
               grid: { color: line, drawTicks: false },
               ticks: { color: muted, callback: (value) => formatKTick(value) },
               border: { display: false },
@@ -1380,22 +1389,22 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         <span className="tile-meta">Last {TDEE_WINDOW_DAYS} days</span>
       </div>
       <div className="tdee-align">
-        <p className="tdee-eyebrow">Break-even (maintenance)</p>
+        <p className="tdee-eyebrow">Maintenance</p>
         <p className="tdee-hero">
           <span className="tdee-hero-value">
             {latest ? `${formatNumber(latest.tdeeRounded)} kcal/day` : "—"}
           </span>
-        </p>
-        <p className="tdee-summary">
-          {latest
-            ? `Eat below this and you lose weight. Likely ${formatTdeeRange(latest.tdeeLow, latest.tdeeHigh)}.`
-            : "Eat below this and you lose weight."}
+          {latest ? (
+            <span className="tdee-hero-range">
+              {" "}
+              (likely {formatTdeeRange(latest.tdeeLow, latest.tdeeHigh)})
+            </span>
+          ) : null}
         </p>
         <p className="tdee-summary">
           {latest && eatenRounded != null && lossDisplay != null ? (
             <>
-              Your <strong>{formatNumber(eatenRounded)}</strong> average: about{" "}
-              <strong>{lossDisplay} kg / week</strong>
+              You average {formatNumber(eatenRounded)}, losing about {lossDisplay} kg a week
             </>
           ) : (
             "Your average intake and weight trend appear once enough data is in."
@@ -1413,16 +1422,15 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
               ) : null}
             </div>
             {latest.whoopAvg != null ? (
-              <p className="tdee-bar-whoop-label">{formatWhoopBarLabel(latest.whoopAvg)}</p>
-            ) : null}
-            <div className="tdee-bar-legend">
-              <span>
-                Base + daily living <strong>{formatNumber(baseKcal)}</strong>
-              </span>
-              <span>
-                Workouts <strong>{formatNumber(workoutKcal)}</strong>
-              </span>
-            </div>
+              <p className="tdee-summary">
+                WHOOP {formatNumber(Math.round(latest.whoopAvg / 10) * 10)} · Base{" "}
+                {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
+              </p>
+            ) : (
+              <p className="tdee-summary">
+                Base {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
+              </p>
+            )}
           </div>
         ) : null}
       </div>
