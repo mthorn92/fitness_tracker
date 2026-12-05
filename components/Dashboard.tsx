@@ -13,7 +13,6 @@ import {
 } from "@/components/DietCharts";
 import { DietTodayCard } from "@/components/DietTodayCard";
 import { EatingDateBar } from "@/components/EatingDateBar";
-import { MonthRings } from "@/components/MonthRings";
 import { ExerciseDayTile, ExerciseToday, OverloadTile, PhaseSummaryTile } from "@/components/ExerciseTiles";
 import { RidesTile } from "@/components/RidesTile";
 import { RunsTile } from "@/components/RunsTile";
@@ -183,19 +182,21 @@ export function Dashboard({
     () => currentRange(initialRange),
     () => initialRange,
   );
-  const model = useMemo(
-    () =>
-      buildDietChartModel({
-        days: data.days,
-        weightRolling7: data.weight_rolling7,
-        range,
-        targets: data.targets,
-        goalWeightKg: data.goal_weight_kg,
-        today,
-        highlightDate: data.today.date <= today ? data.today.date : null,
-      }),
-    [data, range, today],
-  );
+  const model = useMemo(() => {
+    const built = buildDietChartModel({
+      days: data.days,
+      weightRolling7: data.weight_rolling7,
+      range: "14d",
+      targets: data.targets,
+      goalWeightKg: data.goal_weight_kg,
+      today,
+      highlightDate: data.today.date <= today ? data.today.date : null,
+      weights: data.weight_points,
+    });
+    const phaseKcal = data.phase_board?.average?.averageKcal;
+    if (phaseKcal == null || !Number.isFinite(phaseKcal)) return built;
+    return { ...built, averages: { ...built.averages, kcalLine: phaseKcal } };
+  }, [data, today]);
   const charts = useDietCharts(model);
 
   useEffect(() => {
@@ -354,7 +355,6 @@ export function Dashboard({
         tomorrow={data.tomorrow}
         onOpenTomorrow={data.tomorrow ? () => openDate(data.tomorrow!.date) : undefined}
       />
-      <MonthRings days={data.days} today={today} />
       <WeightChartTile canvasRef={charts.weight} model={model} />
       <CaloriesChartTile canvasRef={charts.calories} data={data} model={model} />
       <DeficitChartTile canvasRef={charts.deficit} data={data} model={model} />

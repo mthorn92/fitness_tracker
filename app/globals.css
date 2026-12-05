@@ -1,16 +1,28 @@
 @import "tailwindcss";
 
 :root {
+  --weight: #2c6e5a;
+  --whoop: #5c6e8a;
+  --eaten: #6b3fa0;
+  --protein: #b8861f;
+  --carbs: #1f7a8c;
+  --fat: #b54a6a;
+  --water: #3d7eb8;
+  --fixed: #c16a2d;
+  --maint: #8a1868;
+  --bar-under: #bed6c8;
+  --bar-over: #e5bdb8;
+  --guide: #6b6964;
   --bg: #f6f4f0;
   --card: #fff;
   --ink: #1c1b19;
   --muted: #6b6964;
   --line: #e4e0d8;
-  --accent: #2c6e5a;
+  --accent: var(--weight);
   --food: #3b6d9a;
   --burn: #c16a2d;
   --avg: #6b3fa0;
-  --good: #2c6e5a;
+  --good: var(--weight);
   --warn: #a15c2a;
   --background: var(--bg);
   --foreground: var(--ink);
@@ -31,16 +43,28 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --weight: #7dbaa6;
+    --whoop: #b7c3d6;
+    --eaten: #c9a0e8;
+    --protein: #e0bd6a;
+    --carbs: #7ecad6;
+    --fat: #e08aa4;
+    --water: #8bb8e0;
+    --fixed: #e0a06a;
+    --maint: #e89ac8;
+    --bar-under: #3a524a;
+    --bar-over: #5a3d3a;
+    --guide: #9a9791;
     --bg: #121314;
     --card: #1b1c1e;
     --ink: #eeeae4;
     --muted: #9a9791;
     --line: #2c2d30;
-    --accent: #7dbaa6;
+    --accent: var(--weight);
     --food: #7eadd4;
     --burn: #e0a06a;
     --avg: #d7b0f0;
-    --good: #7dbaa6;
+    --good: var(--weight);
     --warn: #d4a06a;
     --surface-2: #222326;
     --pill: #243530;
@@ -246,6 +270,51 @@ body {
   outline-offset: 2px;
 }
 
+.chart-all-switch.is-disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.chart-all-switch.is-disabled .chart-all-switch-label,
+.chart-all-switch.is-disabled .chart-all-switch-thumb {
+  color: var(--guide);
+}
+
+.chart-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.chart-figure {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-sub {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.chart-tile .chart-figure .tdee-hero-range {
+  font-size: 0.85rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: -0.02em;
+}
+
 .chart-plot {
   position: relative;
   width: 100%;
@@ -363,20 +432,30 @@ body {
 }
 
 .deficit-swatch[data-series="whoop"] {
-  background: var(--accent);
+  background: var(--whoop);
 }
 
 .deficit-swatch[data-series="fixed"] {
-  background: var(--burn);
+  background: var(--fixed);
 }
 
+.deficit-swatch[data-series="daily"],
+.deficit-swatch[data-series="maint"],
 .deficit-swatch[data-series="tdee"] {
-  background: var(--tdee);
+  background: var(--maint);
+}
+
+.deficit-swatch[data-series="eaten"] {
+  background: var(--eaten);
+}
+
+.deficit-swatch[data-series="protein"] {
+  background: var(--protein);
 }
 
 .deficit-stat .big {
   margin: 0.15rem 0 0;
-  font-size: clamp(1.25rem, 16cqi, 1.6rem);
+  font-size: clamp(0.95rem, 14cqi, 1.25rem);
   line-height: 1.05;
 }
 
@@ -390,24 +469,28 @@ body {
   line-height: 1.2;
 }
 
-@container deficit-stats (min-width: 19rem) {
+@container deficit-stats (min-width: 22rem) {
   .deficit-stats {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: 0;
   }
 
   .deficit-stat {
-    padding-right: 0.9rem;
+    padding-right: 8px;
   }
 
   .deficit-stat + .deficit-stat {
-    padding-right: 0;
-    padding-left: 0.9rem;
+    padding-left: 8px;
     border-left: 1px solid var(--line);
   }
 
+  .deficit-stat:last-child {
+    padding-right: 0;
+  }
+
   .deficit-stat-label {
-    min-height: 2.5em;
+    min-height: 0;
+    white-space: nowrap;
   }
 }
 
@@ -448,6 +531,13 @@ body {
     align-items: start;
   }
 
+  .dashboard[data-tab="diet"] {
+    grid-template-columns: repeat(3, 464px);
+    gap: 8px;
+    padding: 16px;
+    justify-content: center;
+  }
+
   .dashboard > .card {
     align-self: start;
     height: auto;
@@ -465,10 +555,11 @@ body {
   .dashboard[data-tab="diet"] > [data-tab-group="diet"]:not([data-tile="eating"]) {
     display: flex;
     flex-direction: column;
-    height: 452px;
-    max-height: 452px;
+    height: 468px;
+    max-height: 468px;
     min-height: 0;
     overflow: hidden;
+    padding: 16px;
   }
 
   .dashboard[data-tab="diet"] .chart-tile {
@@ -513,6 +604,64 @@ body {
   .dashboard[data-tab="diet"] .food-list {
     max-height: none;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--guide) transparent;
+    scrollbar-gutter: stable;
+  }
+
+  .dashboard[data-tab="diet"] .food-list::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .dashboard[data-tab="diet"] .food-list::-webkit-scrollbar-thumb {
+    background: var(--guide);
+    border-radius: 8px;
+  }
+
+  .dashboard[data-tab="diet"] .daily-tile {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dashboard[data-tab="diet"] .daily-stack {
+    flex: 1 1 auto;
+    min-height: 0;
+    align-content: space-evenly;
+    row-gap: 8px;
+    column-gap: 16px;
+  }
+
+  .dashboard[data-tab="diet"] .daily-hero,
+  .dashboard[data-tab="diet"] .daily-macros,
+  .dashboard[data-tab="diet"] .daily-countdown {
+    margin-top: 0;
+    padding-bottom: 0;
+  }
+
+  .dashboard[data-tab="diet"] .daily-stat-lines {
+    padding-top: 0;
+    row-gap: 8px;
+  }
+
+  .dashboard[data-tab="diet"] .daily-stat-k,
+  .dashboard[data-tab="diet"] .daily-stat-v,
+  .dashboard[data-tab="diet"] .daily-rule-end {
+    margin-top: 0;
+  }
+
+  .dashboard[data-tab="diet"] .daily-macros {
+    height: 100%;
+    align-content: space-evenly;
+    gap: 8px;
+  }
+
+  .dashboard[data-tab="diet"] .daily-countdown {
+    height: 100%;
+    justify-content: center;
+  }
+
+  .dashboard[data-tab="diet"] .chart-tile .note {
+    margin: 8px 0 0;
   }
 
   .dashboard[data-tab="diet"] .ring-btn {
@@ -596,35 +745,33 @@ body {
   line-height: 1.25;
 }
 
-@media (max-width: 1479px) {
-  .dashboard[data-tab="diet"] .daily-tile > .daily-tile-title {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
-
-  .dashboard[data-tab="diet"] .daily-tile > .daily-tile-title::before {
-    content: "1";
-    display: inline-grid;
-    place-items: center;
-    flex: 0 0 auto;
-    width: 0.95rem;
-    height: 0.95rem;
-    border-radius: 999px;
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 0.55rem;
-    font-weight: 650;
-    line-height: 1;
-  }
+.dashboard[data-tab="diet"] {
+  counter-reset: diet-pos;
 }
 
-@media (min-width: 1480px) {
-  .dashboard[data-tab="diet"] .daily-tile > .daily-tile-title::before {
-    min-width: 0.95rem;
-    height: 0.95rem;
-    font-size: 0.55rem;
-  }
+.dashboard[data-tab="diet"] > [data-tab-group="diet"]:not([data-tile="eating"]) {
+  counter-increment: diet-pos;
+}
+
+.dashboard[data-tab="diet"] > [data-tab-group="diet"] h2 {
+  display: flex;
+  align-items: center;
+}
+
+.dashboard[data-tab="diet"] > [data-tab-group="diet"] h2::before {
+  content: counter(diet-pos);
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  margin-right: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1;
 }
 
 .daily-stack {
@@ -816,6 +963,11 @@ body {
   background: var(--accent);
 }
 
+.daily-macro-bar[data-macro="protein"] > span { background: var(--protein); }
+.daily-macro-bar[data-macro="carbs"] > span { background: var(--carbs); }
+.daily-macro-bar[data-macro="fat"] > span { background: var(--fat); }
+.daily-macro-bar[data-macro="water"] > span { background: var(--water); }
+
 .daily-macro-bar.over > span {
   background: var(--warn);
 }
@@ -849,7 +1001,7 @@ body {
 }
 
 .daily-countdown-fill {
-  stroke: var(--accent);
+  stroke: var(--weight);
 }
 
 .daily-countdown-num {
@@ -2832,14 +2984,6 @@ body {
 }
 
 @media (min-width: 1480px) {
-  .dashboard[data-tab="diet"] {
-    counter-reset: diet-pos;
-  }
-
-  .dashboard[data-tab="diet"] > [data-tab-group="diet"]:not([data-tile="eating"]) {
-    counter-increment: diet-pos;
-  }
-
   .dashboard[data-tab="diet"] > [data-tab-group="diet"] h2,
   .dashboard[data-tab="exercise"] [data-position] h2 {
     display: flex;
