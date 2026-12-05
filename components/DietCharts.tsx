@@ -5,18 +5,24 @@ import { DASHBOARD_TAB_EVENT } from "@/components/dashboard-tab";
 import type { Chart, ChartConfiguration, ChartDataset, Plugin, TooltipItem } from "chart.js";
 import {
   CHART_VISIBLE_DAYS,
-  formatKcalPerDay,
   formatProteinPerDay,
   type DietChartModel,
 } from "@/lib/chart-range";
 import { yBoundsForValues } from "@/lib/chart-visible-scale";
-import { formatAverageLabel, proteinAxis, targetAxis } from "@/lib/chart-scale";
+import { proteinAxis, targetAxis } from "@/lib/chart-scale";
 import { formatChartHoverValue, type ChartHoverUnit } from "@/lib/chart-tooltip";
-import { fixedTdeeCumulativeForChartDays, fixedTdeeSeriesLabel } from "@/lib/deficit";
-import { clampPercent, formatNumber, formatShortDate } from "@/lib/format";
+import { formatNumber, formatShortDate } from "@/lib/format";
+import {
+  ANCHOR_TDEE_KCAL,
+  blendedBandHalfWidth,
+  blendedMaintenance,
+  fixedChartLabel,
+  logDayNumber,
+} from "@/lib/maintenance-blend";
 import {
   buildObservedTdeeModel,
   formatTdeeRange,
+  maintenanceForCompletedDays,
   TDEE_WINDOW_DAYS,
 } from "@/lib/observed-tdee";
 import type { DietDashboardView } from "@/lib/types";
@@ -39,33 +45,6 @@ function chartPoint(value: unknown): number | null {
 }
 
 /** Diagonal hatch so today's unfinished bar reads differently from a completed day. */
-function hatchPattern(color: string): CanvasPattern | string {
-  const canvas = document.createElement("canvas");
-  canvas.width = 8;
-  canvas.height = 8;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return hexAlpha(color, 0.28);
-  ctx.clearRect(0, 0, 8, 8);
-  ctx.strokeStyle = color;
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(0, 8);
-  ctx.lineTo(8, 0);
-  ctx.moveTo(-2, 2);
-  ctx.lineTo(2, -2);
-  ctx.moveTo(6, 10);
-  ctx.lineTo(10, 6);
-  ctx.stroke();
-  return ctx.createPattern(canvas, "repeat") ?? hexAlpha(color, 0.28);
-}
-
-function barFill(color: string, inProgress: boolean[]): Array<string | CanvasPattern> {
-  const solid = hexAlpha(color, 0.55);
-  const pending = hatchPattern(color);
-  return inProgress.map((flag) => (flag ? pending : solid));
-}
-
 function hexAlpha(c: string, a: number): string {
   if (c.startsWith("#") && c.length === 7) {
     const r = parseInt(c.slice(1, 3), 16);
@@ -77,22 +56,83 @@ function hexAlpha(c: string, a: number): string {
 }
 
 /** Same stroke, markers, and gaps for both cumulative-deficit lines. */
-function equalDeficitLine(label: string, color: string, data: Array<number | null>) {
+function equalDeficitLine(
+  label: string,
+  color: string,
+  data: Array<number | null>,
+  borderWidth = 2.4,
+  order = 2,
+) {
   return {
     label,
     data,
     borderColor: color,
     backgroundColor: color,
-    borderWidth: 2.4,
-    pointRadius: 4,
-    pointHoverRadius: 5,
+    borderWidth,
+    pointRadius: 3,
+    pointHoverRadius: 4,
     pointBackgroundColor: color,
     pointBorderColor: color,
-    pointBorderWidth: 1.5,
+    pointBorderWidth: 1,
+    pointStyle: "circle" as const,
     fill: false as const,
     tension: 0.2,
     spanGaps: false,
+    yAxisID: "y",
+    order,
   };
+}
+
+function formatAxisTick(value: string | number): string {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "";
+  return Math.round(number).toLocaleString("en-AU");
+}
+
+function weightYBounds(values: Array<number | null | undefined>): { min: number; max: number } {
+  let min = 95;
+  let max = 105;
+  for (const value of values) {
+    if (value == null || !Number.isFinite(value)) continue;
+    while (value < min) min -= 5;
+    while (value > max) max += 5;
+  }
+  return { min, max };
+}
+
+function splitBurnBars(
+  kcal: Array<number | null>,
+  whoop: Array<number | null>,
+  budget: number,
+): { under: Array<number | null>; over: Array<number | null> } {
+  const under: Array<number | null> = [];
+  const over: Array<number | null> = [];
+  for (let index = 0; index < kcal.length; index += 1) {
+    const food = kcal[index];
+    if (food == null) {
+      under.push(null);
+      over.push(null);
+      continue;
+    }
+    const burn = whoop[index];
+    const limit = burn != null ? burn : budget;
+    if (food <= limit) {
+      under.push(food);
+      over.push(null);
+    } else {
+      under.push(null);
+      over.push(food);
+    }
+  }
+  return { under, over };
+}
+
+function lastFinite(values: Array<number | null>): number {
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    const value = values[index];
+    if (value != null && Number.isFinite(value)) return value;
+  }
+  return 0;
 }
 
 function hoverUnit(yTitle?: string): ChartHoverUnit | null {
@@ -191,21 +231,6 @@ function selectedBand(index: number | null, color: string): Plugin {
       ctx.restore();
     },
   };
-}
-
-function averageDataset(value: number | null, count: number): ChartDataset | null {
-  if (value == null || count === 0) return null;
-  return {
-    type: "line",
-    label: "Average",
-    data: Array.from({ length: count }, () => value),
-    borderWidth: 0,
-    pointRadius: 0,
-    pointHoverRadius: 0,
-    fill: false,
-    order: 0,
-    spanGaps: true,
-  } as ChartDataset;
 }
 
 function finiteMax(values: Array<number | null | undefined>): number {
@@ -354,28 +379,28 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const ink = cssVar("--ink", "#1c1b19");
       const muted = cssVar("--muted", "#6b6964");
       const accent = cssVar("--accent", "#2c6e5a");
-      const food = cssVar("--food", "#3b6d9a");
-      const burn = cssVar("--burn", "#c16a2d");
-      const avgColor = cssVar("--avg", "#6b3fa0");
+      const weightColor = cssVar("--weight", accent);
+      const whoop = cssVar("--whoop", "#5c6e8a");
+      const eaten = cssVar("--eaten", "#6b3fa0");
+      const proteinColor = cssVar("--protein", "#b8861f");
+      const fixedColor = cssVar("--fixed", "#c16a2d");
+      const maint = cssVar("--maint", "#8a1868");
+      const barUnder = cssVar("--bar-under", "#bed6c8");
+      const barOver = cssVar("--bar-over", "#e5bdb8");
+      const guide = cssVar("--guide", muted);
+      const guideLine = hexAlpha(guide, 0.55);
+      const goalLine = hexAlpha(guide, 0.7);
       const labels = model.labels;
       const series = (values: unknown[]) => values.map(chartPoint);
       const count = labels.length;
       const condensed = model.condensed;
       const scrollable = !condensed && count > CHART_VISIBLE_DAYS;
       const single = count < 2;
-      const kcalAverage = averageDataset(model.averages.kcalLine, count);
-      const proteinAverage = averageDataset(model.averages.proteinLine, count);
-      const kcalStat = formatKcalPerDay(model.averages.kcalPerDay);
       const proteinStat = formatProteinPerDay(model.averages.proteinPerDay);
-      const kcalMark = formatAverageLabel("kcal", model.averages.kcalPerDay ?? Number.NaN);
-      const proteinMark = formatAverageLabel("protein", model.averages.proteinPerDay ?? Number.NaN);
-      const hideAverage = {
-        filter(item: { text: string }) {
-          return item.text !== "Average";
-        },
-      };
-      const foodFill = barFill(food, model.inProgress);
-      const proteinFill = barFill(accent, model.inProgress);
+      const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal), model.targets.calories_kcal);
+      const weightOpts = baseOpts("kg");
+      const weightBounds = weightYBounds([...model.weightKg, ...model.weightAvg7, model.goalWeightKg]);
+      const deficitOpts = baseOpts("kcal", true);
 
       Chart.defaults.font.family =
         '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
@@ -387,29 +412,45 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       Chart.defaults.plugins.legend.labels.padding = 12;
       Chart.defaults.elements.point.hitRadius = 8;
 
-      const targetLine = (label: string, value: number) => ({
-        type: "line" as const,
-        label,
-        data: labels.map(() => value),
-        borderColor: muted,
-        borderWidth: 1.25,
-        borderDash: [5, 4],
-        pointRadius: 0,
-        order: 3,
-      });
-      const guidesFor = (
-        average: number | null,
-        averageLabel: string,
-        rules: Array<{ value: number | null; color: string; dash: number[]; width: number }>,
-      ) => [
+      const guideLineDataset = (label: string, value: number) =>
+        ({
+          type: "line" as const,
+          label,
+          data: labels.map(() => value),
+          borderColor: guideLine,
+          backgroundColor: guideLine,
+          borderWidth: 1,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          pointStyle: "line" as const,
+          fill: false,
+          order: 2,
+        }) as ChartDataset;
+      const solidRule = (
+        value: number,
+      ): Plugin =>
         chartGuides({
-          average,
-          averageLabel: average == null ? null : averageLabel,
-          averageColor: avgColor,
-          rules: single ? rules : [],
-        }),
-      ];
+          average: null,
+          averageLabel: null,
+          averageColor: guideLine,
+          rules: [{ value, color: guideLine, dash: [], width: 1 }],
+        });
 
+      const seriesLegend = (rank: Record<string, number>) => ({
+        display: true,
+        position: "bottom" as const,
+        labels: {
+          color: ink,
+          usePointStyle: true,
+          boxWidth: 12,
+          boxHeight: 8,
+          padding: 12,
+          font: { size: 11 },
+          sort(a: { text: string }, b: { text: string }) {
+            return (rank[a.text] ?? 50) - (rank[b.text] ?? 50);
+          },
+        },
+      });
       const configs: ChartConfiguration[] = [
         {
             type: "line",
@@ -425,6 +466,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                         backgroundColor: hexAlpha(ink, 0.35),
                         pointRadius: 4,
                         pointHoverRadius: 5,
+                        pointBorderWidth: 0,
                         showLine: false,
                         order: 2,
                       },
@@ -433,11 +475,13 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 {
                   label: "7-day avg",
                   data: series(model.weightAvg7),
-                  borderColor: accent,
-                  backgroundColor: accent,
+                  borderColor: weightColor,
+                  backgroundColor: weightColor,
                   borderWidth: 2.6,
                   pointRadius: 3,
                   pointHoverRadius: 4,
+                  pointBorderColor: weightColor,
+                  pointBackgroundColor: weightColor,
                   tension: 0.25,
                   spanGaps: true,
                   order: 1,
@@ -445,9 +489,9 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 {
                   label: `Goal ${model.goalWeightKg} kg`,
                   data: labels.map(() => model.goalWeightKg),
-                  borderColor: muted,
-                  borderWidth: 1.25,
-                  borderDash: [5, 4],
+                  borderColor: goalLine,
+                  backgroundColor: goalLine,
+                  borderWidth: 1,
                   pointRadius: 0,
                   fill: false,
                   order: 3,
@@ -455,36 +499,34 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               ],
             },
             options: {
-              ...baseOpts("kg"),
+              ...weightOpts,
               animation: scrollable ? { duration: 220 } : false,
+              plugins: {
+                ...weightOpts.plugins,
+                legend: {
+                  display: true,
+                  position: "bottom" as const,
+                  labels: { usePointStyle: false, boxWidth: 10, boxHeight: 10, padding: 12 },
+                },
+              },
+              scales: {
+                ...weightOpts.scales,
+                y: {
+                  ...weightOpts.scales.y,
+                  min: weightBounds.min,
+                  max: weightBounds.max,
+                  ticks: {
+                    ...weightOpts.scales.y.ticks,
+                    stepSize: 5,
+                    autoSkip: false,
+                    maxTicksLimit: 12,
+                    callback: (value: string | number) => formatAxisTick(value),
+                  },
+                },
+              },
             },
             plugins: [
-              ...(scrollable
-                ? [
-                    scrollWindowYScale(
-                      "scrollYWeight",
-                      count,
-                      (from, to) => {
-                        const slice: Array<number | null> = [];
-                        for (let i = from; i <= to; i += 1) {
-                          slice.push(model.weightKg[i], model.weightAvg7[i]);
-                        }
-                        return slice;
-                      },
-                      { referenceLines: [model.goalWeightKg] },
-                    ),
-                  ]
-                : []),
-              ...(single
-                ? [
-                    chartGuides({
-                      average: null,
-                      averageLabel: null,
-                      averageColor: avgColor,
-                      rules: [{ value: model.goalWeightKg, color: muted, dash: [5, 4], width: 1.25 }],
-                    }),
-                  ]
-                : []),
+              ...(single ? [solidRule(model.goalWeightKg)] : []),
               selectedBand(model.highlightIndex, accent),
             ],
         },
@@ -493,12 +535,16 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             data: {
               labels,
               datasets: [
-                equalDeficitLine("WHOOP burn", accent, series(model.deficitWhoop)),
-                equalDeficitLine(fixedTdeeSeriesLabel(), burn, series(model.deficitFixed)),
+                {
+                  ...equalDeficitLine("WHOOP burn", whoop, series(model.deficitWhoop), 2.4, 3),
+                  yAxisID: "yWhoop",
+                },
+                equalDeficitLine(fixedChartLabel(), fixedColor, series(model.deficitFixed), 2.4, 2),
+                equalDeficitLine("Daily estimate", maint, series(model.deficitDaily), 1.9, 1),
               ],
             },
             options: {
-              ...baseOpts("kcal", true),
+              ...deficitOpts,
               animation: scrollable ? { duration: 220 } : false,
               plugins: {
                 legend: {
@@ -512,30 +558,52 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     boxHeight: 7,
                     padding: 16,
                     font: { size: 12 },
+                    sort(a: { text: string }, b: { text: string }) {
+                      const rank: Record<string, number> = {
+                        "WHOOP burn": 0,
+                        [fixedChartLabel()]: 1,
+                        "Daily estimate": 2,
+                      };
+                      return (rank[a.text] ?? 9) - (rank[b.text] ?? 9);
+                    },
                   },
                 },
                 tooltip: chartHoverTooltip("kcal"),
               },
+              scales: {
+                ...deficitOpts.scales,
+                y: {
+                  ...deficitOpts.scales.y,
+                  min: 0,
+                  max: 20000,
+                  ticks: {
+                    ...deficitOpts.scales.y.ticks,
+                    stepSize: 5000,
+                    autoSkip: false,
+                    color: muted,
+                    callback: (value: string | number) => formatAxisTick(value),
+                  },
+                  title: { display: true, text: "kcal", color: muted },
+                },
+                yWhoop: {
+                  position: "right" as const,
+                  min: 0,
+                  max: 5000,
+                  grid: { drawOnChartArea: false, drawTicks: false },
+                  ticks: {
+                    padding: 6,
+                    maxRotation: 0 as const,
+                    autoSkip: false,
+                    stepSize: 1250,
+                    color: whoop,
+                    callback: (value: string | number) => formatAxisTick(value),
+                  },
+                  border: { display: false },
+                  title: { display: true, text: "kcal", color: whoop },
+                },
+              },
             },
-            plugins: [
-              ...(scrollable
-                ? [
-                    scrollWindowYScale(
-                      "scrollYDeficit",
-                      count,
-                      (from, to) => {
-                        const slice: Array<number | null> = [];
-                        for (let i = from; i <= to; i += 1) {
-                          slice.push(model.deficitWhoop[i], model.deficitFixed[i]);
-                        }
-                        return slice;
-                      },
-                      { beginAtZero: true },
-                    ),
-                  ]
-                : []),
-              selectedBand(model.highlightIndex, accent),
-            ],
+            plugins: [selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "bar",
@@ -546,13 +614,25 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   ? [
                       {
                         type: "bar",
-                        label: "Food",
-                        data: series(model.kcal),
-                        backgroundColor: foodFill,
-                        borderColor: food,
-                        borderWidth: model.inProgress.map((flag) => (flag ? 1 : 0)),
+                        label: "Under",
+                        data: burnBars.under,
+                        backgroundColor: barUnder,
+                        borderWidth: 0,
                         borderRadius: 3,
-                        order: 2,
+                        grouped: false,
+                        order: 5,
+                        pointStyle: "rect",
+                      } as ChartDataset,
+                      {
+                        type: "bar",
+                        label: "Over",
+                        data: burnBars.over,
+                        backgroundColor: barOver,
+                        borderWidth: 0,
+                        borderRadius: 3,
+                        grouped: false,
+                        order: 5,
+                        pointStyle: "rect",
                       } as ChartDataset,
                     ]
                   : []),
@@ -560,16 +640,41 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   type: "line",
                   label: "WHOOP burn",
                   data: series(model.whoopKcal),
-                  borderColor: burn,
-                  backgroundColor: burn,
-                  borderWidth: 2.2,
+                  borderColor: whoop,
+                  backgroundColor: whoop,
+                  borderWidth: 2.4,
                   pointRadius: condensed ? 0 : 3,
+                  pointHoverRadius: 4,
+                  pointBorderWidth: 1,
+                  pointBorderColor: whoop,
+                  pointBackgroundColor: whoop,
                   tension: 0.2,
                   spanGaps: true,
-                  order: 1,
+                  order: 2,
+                  pointStyle: "line",
                 },
-                targetLine(`${model.targets.calories_kcal.toLocaleString("en-AU")} target`, model.targets.calories_kcal),
-                ...(kcalAverage ? [kcalAverage] : []),
+                ...(model.averages.kcalLine != null
+                  ? [
+                      {
+                        type: "line",
+                        label: "Avg eaten",
+                        data: labels.map(() => model.averages.kcalLine),
+                        borderColor: eaten,
+                        backgroundColor: eaten,
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        pointHoverRadius: 0,
+                        tension: 0,
+                        spanGaps: true,
+                        order: 1,
+                        pointStyle: "line",
+                      } as ChartDataset,
+                    ]
+                  : []),
+                guideLineDataset(
+                  model.targets.calories_kcal.toLocaleString("en-AU"),
+                  model.targets.calories_kcal,
+                ),
               ],
             },
             options: {
@@ -579,12 +684,18 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     "kcal",
                     model.targets.calories_kcal,
                     [...model.kcal, ...model.whoopKcal, model.averages.kcalLine],
-                    model.averages.kcalLine != null,
+                    false,
                   )),
               animation: scrollable ? { duration: 220 } : false,
               plugins: {
-                legend: { display: true, position: "bottom" as const, labels: hideAverage },
-                tooltip: averageTooltip(kcalStat, "kcal"),
+                legend: seriesLegend({
+                  Under: 0,
+                  Over: 1,
+                  "WHOOP burn": 2,
+                  "Avg eaten": 3,
+                  [model.targets.calories_kcal.toLocaleString("en-AU")]: 4,
+                }),
+                tooltip: chartHoverTooltip("kcal"),
               },
             },
             plugins: [
@@ -599,9 +710,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     }, { beginAtZero: true, referenceLines: [model.targets.calories_kcal] }),
                   ]
                 : []),
-              ...guidesFor(model.averages.kcalLine, kcalMark, [
-                { value: model.targets.calories_kcal, color: muted, dash: [5, 4], width: 1.25 },
-              ]),
+              ...(single ? [solidRule(model.targets.calories_kcal)] : []),
               selectedBand(model.highlightIndex, accent),
             ],
         },
@@ -614,20 +723,23 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   ? [
                       {
                         type: "bar",
-                        label: "Protein",
+                        label: "Daily",
                         data: series(model.proteinG),
-                        backgroundColor: proteinFill,
-                        borderColor: accent,
-                        borderWidth: model.inProgress.map((flag) => (flag ? 1 : 0)),
+                        backgroundColor: proteinColor,
+                        borderWidth: 0,
                         borderRadius: 3,
+                        order: 4,
+                        pointStyle: "rect",
                       } as ChartDataset,
                     ]
                   : []),
-                targetLine(
+                ...(model.averages.proteinLine != null
+                  ? [guideLineDataset("Average", model.averages.proteinLine)]
+                  : []),
+                guideLineDataset(
                   `${model.targets.protein_g.toLocaleString("en-AU")} g`,
                   model.targets.protein_g,
                 ),
-                ...(proteinAverage ? [proteinAverage] : []),
               ],
             },
             options: {
@@ -635,14 +747,16 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 "g",
                 model.targets.protein_g,
                 [...model.proteinG, model.averages.proteinLine],
-                model.averages.proteinLine != null,
+                false,
                 proteinAxis,
-                10,
-                13,
               ),
               animation: scrollable ? { duration: 220 } : false,
               plugins: {
-                legend: { display: true, position: "bottom" as const, labels: hideAverage },
+                legend: seriesLegend({
+                  Daily: 0,
+                  Average: 1,
+                  [`${model.targets.protein_g.toLocaleString("en-AU")} g`]: 2,
+                }),
                 tooltip: averageTooltip(proteinStat, "g"),
               },
             },
@@ -658,9 +772,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     }, { beginAtZero: true, referenceLines: [model.targets.protein_g] }),
                   ]
                 : []),
-              ...guidesFor(model.averages.proteinLine, proteinMark, [
-                { value: model.targets.protein_g, color: muted, dash: [5, 4], width: 1.25 },
-              ]),
+              ...(single ? [solidRule(model.targets.protein_g)] : []),
             ],
         },
       ];
@@ -810,11 +922,6 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
   };
 }
 
-function PeriodAverage({ text }: { text: string | null }) {
-  if (!text) return null;
-  return <p className="chart-stat">{text}</p>;
-}
-
 export function ScrollableChartWrap({
   condensed,
   pointCount,
@@ -912,9 +1019,8 @@ export function WeightChartTile({
       </ScrollableChartWrap>
       <p className="note">
         {model.condensed
-          ? "7-day rolling average across all history. Dashed line is the "
-          : "Faint dots are daily weigh-ins. The bold line is a 7-day rolling average. Dashed line is the "}
-        {model.goalWeightKg} kg goal.
+          ? `7-day average across the log. The solid guide is ${model.goalWeightKg} kg.`
+          : `Faint dots are daily weigh-ins. The bold line is the 7-day average; the solid guide is ${model.goalWeightKg} kg.`}
       </p>
     </section>
   );
@@ -930,10 +1036,22 @@ export function CaloriesChartTile({
   model: DietChartModel;
 }) {
   const daily = data.targets.calories_kcal.toLocaleString("en-AU");
+  const avg = model.averages.kcalLine ?? model.averages.kcalPerDay;
+  const avgRounded = avg == null ? null : Math.round(avg);
+  const delta = avgRounded == null ? null : avgRounded - data.targets.calories_kcal;
+  const deltaText =
+    delta == null
+      ? null
+      : `${delta > 0 ? "+" : delta < 0 ? "−" : ""}${formatNumber(Math.abs(delta))} vs the ${daily} kcal budget`;
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="burn">
       <h2>Calories vs WHOOP burn</h2>
-      <PeriodAverage text={formatKcalPerDay(model.averages.kcalPerDay)} />
+      <p className="chart-kicker">
+        <span className="deficit-swatch" data-series="eaten" aria-hidden="true" />
+        Avg eaten
+      </p>
+      <p className="chart-figure">{avgRounded == null ? "—" : `${formatNumber(avgRounded)} kcal/day`}</p>
+      {deltaText ? <p className="chart-sub">{deltaText}</p> : null}
       <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
         <div className="chart-wrap">
           <canvas ref={canvasRef} aria-label="Calories versus WHOOP burn chart" />
@@ -941,8 +1059,8 @@ export function CaloriesChartTile({
       </ScrollableChartWrap>
       <p className="note">
         {model.condensed
-          ? `WHOOP burn trend with full history. Dashed is ${daily} kcal food target. Planned days aren’t shown.`
-          : `Food vs closed-day WHOOP burn. Dashed is ${daily} kcal.${model.openToday ? " Today is in progress." : ""} Planned days aren’t shown.`}
+          ? `WHOOP burn trend. The solid line is the ${daily} kcal guide.`
+          : `Food vs closed-day WHOOP burn. Green under, red over. The solid line is the ${daily} kcal guide.${model.openToday ? " Today is in progress." : ""}`}
       </p>
     </section>
   );
@@ -957,14 +1075,10 @@ export function DeficitChartTile({
   data: DietDashboardView;
   model: DietChartModel;
 }) {
-  const fixed = fixedTdeeCumulativeForChartDays(
-    data.days.map((day) => ({
-      plotted: day.deficit_kcal != null,
-      foodKcal: day.kcal,
-      whoopKcal: day.whoop_burn_kcal,
-    })),
-  );
   const kcalPerKg = data.kcal_per_kg.toLocaleString("en-AU");
+  const perKg = data.kcal_per_kg > 0 ? data.kcal_per_kg : 7700;
+  const fixedKcal = lastFinite(model.deficitFixed);
+  const dailyKcal = lastFinite(model.deficitDaily);
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="deficit">
       <h2>Cumulative deficit</h2>
@@ -981,10 +1095,18 @@ export function DeficitChartTile({
           <div className="deficit-stat">
             <div className="deficit-stat-label">
               <span className="deficit-swatch" data-series="fixed" aria-hidden="true" />
-              {fixedTdeeSeriesLabel()}
+              {fixedChartLabel()}
             </div>
-            <div className="big">{formatNumber(Math.round(fixed.cumulativeDeficitKcal))} kcal</div>
-            <div className="deficit-kg">≈ {formatNumber(fixed.expectedKgLost, 2)} kg</div>
+            <div className="big">{formatNumber(Math.round(fixedKcal))} kcal</div>
+            <div className="deficit-kg">≈ {formatNumber(fixedKcal / perKg, 2)} kg</div>
+          </div>
+          <div className="deficit-stat">
+            <div className="deficit-stat-label">
+              <span className="deficit-swatch" data-series="daily" aria-hidden="true" />
+              Daily estimate
+            </div>
+            <div className="big">{formatNumber(Math.round(dailyKcal))} kcal</div>
+            <div className="deficit-kg">≈ {formatNumber(dailyKcal / perKg, 2)} kg</div>
           </div>
         </div>
       </div>
@@ -992,54 +1114,15 @@ export function DeficitChartTile({
         <div className="chart-wrap">
           <canvas
             ref={canvasRef}
-            aria-label={`Cumulative deficit chart comparing WHOOP burn with ${fixedTdeeSeriesLabel()}`}
+            aria-label={`Cumulative deficit chart comparing WHOOP burn with ${fixedChartLabel()} and Daily estimate`}
           />
         </div>
       </ScrollableChartWrap>
       <p className="note">
-        WHOOP is burn minus food. {fixedTdeeSeriesLabel()} uses that burn. Kg at {kcalPerKg} kcal/kg.
+        WHOOP uses the right axis. {fixedChartLabel()} and Daily estimate minus food, at {kcalPerKg} kcal/kg.
         {data.in_progress_label ? ` ${data.in_progress_label} isn’t counted yet.` : ""}
       </p>
     </section>
-  );
-}
-
-function amountPair(current: number, target: number, unit: string): string {
-  const digits = (value: number) => (Number.isInteger(value) ? 0 : 1);
-  return `${formatNumber(current, digits(current))} / ${formatNumber(target, digits(target))} ${unit}`;
-}
-
-function TodayMeter({
-  current,
-  target,
-  unit,
-  label,
-}: {
-  current: number;
-  target: number;
-  unit: string;
-  label: string;
-}) {
-  const text = amountPair(current, target, unit);
-  const meterMax = Math.max(target, 0);
-  return (
-    <div className="today-meter">
-      <div className="today-meter-row">
-        <span className="today-meter-kicker">{label}</span>
-        <span className="today-meter-value">{text}</span>
-      </div>
-      <div
-        className="bar"
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={meterMax}
-        aria-valuenow={Math.min(Math.max(current, 0), meterMax)}
-        aria-valuetext={text}
-      >
-        <span style={{ width: `${clampPercent(current, target)}%` }} />
-      </div>
-    </div>
   );
 }
 
@@ -1047,8 +1130,6 @@ export function ProteinChartTile({
   proteinRef,
   data,
   model,
-  today,
-  focusDate,
 }: {
   proteinRef: RefObject<HTMLCanvasElement | null>;
   data: DietDashboardView;
@@ -1057,16 +1138,17 @@ export function ProteinChartTile({
   focusDate: string;
 }) {
   const proteinDaily = data.targets.protein_g.toLocaleString("en-AU");
-  const proteinWeekly = model.targets.protein_g.toLocaleString("en-AU");
-  const todayRow = data.today.date === focusDate ? data.today : (data.days.find((day) => day.date === focusDate) ?? null);
-  const meterLabel = focusDate === today ? "Today" : (todayRow?.label ?? "Today");
+  const avg = model.averages.proteinPerDay;
+  const avgRounded = avg == null ? null : Math.round(avg);
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="protein">
       <h2>Protein</h2>
-      <PeriodAverage text={formatProteinPerDay(model.averages.proteinPerDay)} />
-      {todayRow ? (
-        <TodayMeter label={meterLabel} current={todayRow.protein_g} target={data.targets.protein_g} unit="g" />
-      ) : null}
+      <p className="chart-kicker">
+        <span className="deficit-swatch" data-series="protein" aria-hidden="true" />
+        Avg protein
+      </p>
+      <p className="chart-figure">{avgRounded == null ? "—" : `${formatNumber(avgRounded)} g/day`}</p>
+      <p className="chart-sub">Target {proteinDaily} g</p>
       <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
         <div className="chart-wrap">
           <canvas ref={proteinRef} aria-label="Protein chart" />
@@ -1074,84 +1156,23 @@ export function ProteinChartTile({
       </ScrollableChartWrap>
       <p className="note">
         {model.condensed
-          ? `Average protein trend vs ${proteinDaily} g target.`
-          : `Daily protein vs ${proteinDaily} g. Violet line averages completed days.`}
-        {model.openToday ? " Today’s bar is in progress." : ""}
+          ? `Average protein vs the ${proteinDaily} g target. The solid line averages completed days.`
+          : `Daily protein vs the ${proteinDaily} g target. The solid line averages completed days.${model.openToday ? " Today is in progress." : ""}`}
       </p>
     </section>
   );
 }
 
-function formatKTick(value: string | number): string {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return "";
-  if (Math.abs(n) >= 1000) {
-    const thousands = n / 1000;
-    const rounded = Math.round(thousands * 10) / 10;
-    return Number.isInteger(rounded) ? `${rounded}k` : `${rounded.toFixed(1)}k`;
-  }
-  return String(Math.round(n));
-}
-
-function linePointRadius(series: Array<number | null>): number {
-  return series.filter((value) => value != null).length < 2 ? 3.5 : 0;
-}
-
-const TDEE_CHART_Y_MIN = 1800;
+const TDEE_CHART_Y_MIN = 1600;
 const TDEE_CHART_Y_MAX = 3200;
-const MAINTENANCE_BAND_LABEL_PREFIX = "__maintenanceBand";
+const BAND_PREFIX = "__maintenanceBand";
 
-function clipTdeeChartY(value: number): number {
-  return Math.min(TDEE_CHART_Y_MAX, Math.max(TDEE_CHART_Y_MIN, value));
+function round10(value: number): number {
+  return Math.round(value / 10) * 10;
 }
 
 function isHiddenTdeeSeries(label: string): boolean {
-  return label.includes("Budget") || label.startsWith(MAINTENANCE_BAND_LABEL_PREFIX);
-}
-
-function maintenanceBandBounds(
-  points: Array<{ maintenance: number | null; maintenanceSe: number | null }>,
-): { lower: Array<number | null>; upper: Array<number | null> } {
-  const lower: Array<number | null> = [];
-  const upper: Array<number | null> = [];
-  for (const point of points) {
-    const center = point.maintenance;
-    const se = point.maintenanceSe;
-    if (center == null || se == null) {
-      lower.push(null);
-      upper.push(null);
-      continue;
-    }
-    lower.push(clipTdeeChartY(center - se));
-    upper.push(clipTdeeChartY(center + se));
-  }
-  return { lower, upper };
-}
-
-function tdeeBudgetLabelPlugin(budget: number, label: string, color: string, card: string): Plugin {
-  return {
-    id: "tdeeBudgetLabel",
-    afterDatasetsDraw(chart) {
-      const scale = chart.scales.y;
-      const area = chart.chartArea;
-      if (!scale || !area) return;
-      const y = scale.getPixelForValue(budget);
-      if (!Number.isFinite(y) || y < area.top || y > area.bottom) return;
-      const { ctx } = chart;
-      ctx.save();
-      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
-      const width = ctx.measureText(label).width;
-      const textX = area.right - width;
-      const textY = y + 10;
-      ctx.fillStyle = card;
-      ctx.fillRect(textX - 3, textY - 7, width + 6, 14);
-      ctx.fillStyle = color;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(label, textX, textY);
-      ctx.restore();
-    },
-  };
+  return label.startsWith(BAND_PREFIX);
 }
 
 export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; today: string }) {
@@ -1179,29 +1200,52 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
       }),
     [data.targets.calories_kcal, data.weight_points, days, today],
   );
+  const maintenance = useMemo(
+    () => maintenanceForCompletedDays({ days, weights: data.weight_points, today }),
+    [data.weight_points, days, today],
+  );
+  const startDate = data.days[0]?.date ?? data.start_date;
+  const series = useMemo(
+    () =>
+      data.days.map((day) => {
+        const openToday = day.date === today && day.cycle_closed !== true && day.complete !== true;
+        const stats = maintenance.get(day.date);
+        const logDay = logDayNumber(startDate, day.date);
+        const center = openToday ? null : blendedMaintenance(logDay, stats?.tdee ?? null);
+        const half = openToday ? null : blendedBandHalfWidth(logDay, stats?.tdeeSe ?? null);
+        return {
+          date: day.date,
+          label: formatShortDate(day.date),
+          maintenance: center,
+          lower: center != null && half != null ? center - half : null,
+          upper: center != null && half != null ? center + half : null,
+          eaten: openToday ? null : (stats?.eatenAvg ?? null),
+          whoop: openToday ? null : (stats?.whoopAvg ?? null),
+        };
+      }),
+    [data.days, maintenance, startDate, today],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || typeof window === "undefined") return;
-    if (observed.points.length === 0) return;
+    if (series.length === 0) return;
     let release: (() => void) | undefined;
     let disposed = false;
-    const labels = observed.points.map((point) => point.label);
-    const dates = observed.points.map((point) => point.date);
-    const maintenance = observed.points.map((point) => chartPoint(point.maintenance));
-    const bandBounds = maintenanceBandBounds(observed.points);
-    const bandLower = bandBounds.lower.map((value) => chartPoint(value));
-    const bandUpper = bandBounds.upper.map((value) => chartPoint(value));
-    const eatenAvg = observed.points.map((point) => chartPoint(point.eatenAvg));
-    const whoopAvg = observed.points.map((point) => chartPoint(point.whoopAvg));
-    const budget = observed.budgetKcal;
-    const budgetLabel = formatNumber(Math.round(budget));
+    const labels = series.map((point) => point.label);
+    const dates = series.map((point) => point.date);
+    const maintenanceLine = series.map((point) => chartPoint(point.maintenance));
+    const bandLower = series.map((point) => chartPoint(point.lower));
+    const bandUpper = series.map((point) => chartPoint(point.upper));
+    const eatenAvg = series.map((point) => chartPoint(point.eaten));
+    const whoopAvg = series.map((point) => chartPoint(point.whoop));
 
     void (chartLibrary ?? import("chart.js")).then((charts) => {
       if (disposed) return;
       const {
         Chart,
         CategoryScale,
+        Filler,
         Legend,
         LineController,
         LineElement,
@@ -1211,6 +1255,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
       } = charts;
       Chart.register(
         CategoryScale,
+        Filler,
         Legend,
         LineController,
         LineElement,
@@ -1219,19 +1264,32 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         Tooltip,
       );
       const ink = cssVar("--ink", "#1c1b19");
-      const tdee = cssVar("--tdee", "#1b6b45");
-      const whoop = cssVar("--tdee-whoop", "#5c6e8a");
-      const avg = cssVar("--avg", "#6b3fa0");
+      const maint = cssVar("--maint", "#8a1868");
+      const whoop = cssVar("--whoop", "#5c6e8a");
+      const eaten = cssVar("--eaten", "#6b3fa0");
       const muted = cssVar("--muted", "#6b6964");
       const line = cssVar("--line", "#e4e0d8");
-      const card = cssVar("--card", "#ffffff");
       Chart.defaults.font.family =
         '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
       Chart.defaults.font.size = 11;
       Chart.defaults.color = muted;
       const hover = chartHoverTooltip("kcal", null, isHiddenTdeeSeries);
-      const bandStroke = hexAlpha(tdee, 0.38);
-      const bandFill = hexAlpha(tdee, 0.11);
+      const bandFill = hexAlpha(maint, 0.18);
+      const lineStyle = (label: string, color: string, data: Array<number | null>) => ({
+        type: "line" as const,
+        label,
+        data,
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 2.4,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        pointBackgroundColor: color,
+        tension: 0.25,
+        spanGaps: false,
+        order: 2,
+        pointStyle: "line" as const,
+      });
       const config: ChartConfiguration = {
         type: "line",
         data: {
@@ -1239,11 +1297,10 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           datasets: [
             {
               type: "line",
-              label: `${MAINTENANCE_BAND_LABEL_PREFIX}Lower`,
+              label: `${BAND_PREFIX}Lower`,
               data: bandLower,
-              borderColor: bandStroke,
-              borderDash: [3, 3],
-              borderWidth: 1,
+              borderColor: "transparent",
+              borderWidth: 0,
               pointRadius: 0,
               pointHoverRadius: 0,
               tension: 0.25,
@@ -1253,11 +1310,10 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
             },
             {
               type: "line",
-              label: `${MAINTENANCE_BAND_LABEL_PREFIX}Upper`,
+              label: `${BAND_PREFIX}Upper`,
               data: bandUpper,
-              borderColor: bandStroke,
-              borderDash: [3, 3],
-              borderWidth: 1,
+              borderColor: "transparent",
+              borderWidth: 0,
               pointRadius: 0,
               pointHoverRadius: 0,
               tension: 0.25,
@@ -1266,66 +1322,15 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
               backgroundColor: bandFill,
               order: 5,
             },
-            {
-              type: "line",
-              label: "Maintenance",
-              data: maintenance,
-              borderColor: tdee,
-              backgroundColor: tdee,
-              borderWidth: 2.6,
-              pointRadius: linePointRadius(maintenance),
-              pointHoverRadius: 4,
-              pointBackgroundColor: tdee,
-              tension: 0.25,
-              spanGaps: false,
-              order: 3,
-            },
-            {
-              type: "line",
-              label: "WHOOP avg",
-              data: whoopAvg,
-              borderColor: whoop,
-              backgroundColor: whoop,
-              borderWidth: 2.6,
-              pointRadius: linePointRadius(whoopAvg),
-              pointHoverRadius: 4,
-              pointBackgroundColor: whoop,
-              tension: 0.25,
-              spanGaps: false,
-              order: 3,
-            },
-            {
-              type: "line",
-              label: "Eaten avg",
-              data: eatenAvg,
-              borderColor: avg,
-              backgroundColor: avg,
-              borderWidth: 2.6,
-              pointRadius: linePointRadius(eatenAvg),
-              pointHoverRadius: 4,
-              pointBackgroundColor: avg,
-              tension: 0.25,
-              spanGaps: false,
-              order: 3,
-            },
-            {
-              type: "line",
-              label: "Budget",
-              data: labels.map(() => budget),
-              borderColor: hexAlpha(muted, 0.75),
-              borderDash: [4, 4],
-              borderWidth: 1.25,
-              pointRadius: 0,
-              pointHoverRadius: 0,
-              fill: false,
-              order: 2,
-            },
+            lineStyle("Maintenance", maint, maintenanceLine),
+            lineStyle("WHOOP avg", whoop, whoopAvg),
+            lineStyle("Eaten avg", eaten, eatenAvg),
           ],
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          layout: { padding: { top: 8, right: 4, bottom: 14, left: 0 } },
+          layout: { padding: { top: 8, right: 4, bottom: 0, left: 0 } },
           interaction: { mode: "index", intersect: false },
           plugins: {
             legend: {
@@ -1334,11 +1339,10 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
               labels: {
                 color: ink,
                 usePointStyle: true,
-                pointStyle: "circle",
-                boxWidth: 7,
-                boxHeight: 7,
-                padding: 16,
-                font: { size: 12 },
+                boxWidth: 12,
+                boxHeight: 8,
+                padding: 12,
+                font: { size: 11 },
                 filter(item) {
                   return !isHiddenTdeeSeries(item.text);
                 },
@@ -1359,19 +1363,24 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           scales: {
             x: {
               grid: { display: false },
-              ticks: { color: muted, maxRotation: 0, autoSkip: true },
+              ticks: { color: muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { size: 11 } },
               border: { display: false },
             },
             y: {
               min: TDEE_CHART_Y_MIN,
               max: TDEE_CHART_Y_MAX,
               grid: { color: line, drawTicks: false },
-              ticks: { color: muted, callback: (value) => formatKTick(value) },
+              ticks: {
+                color: muted,
+                stepSize: 400,
+                autoSkip: false,
+                font: { size: 11 },
+                callback: (value) => formatAxisTick(value),
+              },
               border: { display: false },
             },
           },
         },
-        plugins: [tdeeBudgetLabelPlugin(budget, budgetLabel, muted, card)],
       };
 
       try {
@@ -1416,79 +1425,49 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
       disposed = true;
       release?.();
     };
-  }, [observed]);
+  }, [series]);
 
   const latest = observed.latest;
-  const barTotal = latest?.tdeeRounded ?? 0;
-  const baseKcal = latest?.baseKcal ?? 0;
-  const workoutKcal = latest?.workoutKcal ?? 0;
-  const basePct = barTotal > 0 ? clampPercent(baseKcal, barTotal) : 0;
-  const whoopTickPct =
-    latest?.whoopAvg != null && barTotal > 0
-      ? clampPercent(Math.round(latest.whoopAvg / 10) * 10, barTotal)
-      : null;
-  const eatenRounded = latest ? Math.round(latest.eatenAvg / 10) * 10 : null;
-  const lossDisplay =
-    latest != null ? (Math.round(latest.lossKgPerWeek * 10) / 10).toFixed(1) : null;
+  const logDay = latest ? logDayNumber(startDate, latest.date) : 0;
+  const se = latest ? (maintenance.get(latest.date)?.tdeeSe ?? null) : null;
+  const blended = latest ? blendedMaintenance(logDay, latest.tdee) : null;
+  const half = latest ? blendedBandHalfWidth(logDay, se) : null;
+  const rounded = blended == null ? null : round10(blended);
+  const range = blended != null && half != null ? formatTdeeRange(blended - half, blended + half) : null;
+  const eatenRounded = latest ? round10(latest.eatenAvg) : null;
+  const lossDisplay = latest != null ? (Math.round(latest.lossKgPerWeek * 10) / 10).toFixed(1) : null;
+  const workout = latest?.workoutKcal ?? 0;
+  const base = rounded == null ? null : rounded - workout;
+  const whoopRounded = latest?.whoopAvg != null ? round10(latest.whoopAvg) : null;
+  const anchor = formatNumber(ANCHOR_TDEE_KCAL);
+  const caption = latest
+    ? `${TDEE_WINDOW_DAYS}-day estimate, blended from a ${anchor} start. ${
+        whoopRounded != null ? `WHOOP ${formatNumber(whoopRounded)} · ` : ""
+      }Base ${formatNumber(base ?? 0)} · Workouts ${formatNumber(workout)}. The band is 1 SD, scaled by the blend.`
+    : `${TDEE_WINDOW_DAYS}-day estimate, blended from a ${anchor} start. The band is 1 SD, scaled by the blend.`;
 
   return (
     <section className="card chart-tile tdee-tile" data-tab-group="diet" data-tile="tdee">
-      <div className="tile-heading">
-        <h2>Energy burn</h2>
-        <span className="tile-meta">Last {TDEE_WINDOW_DAYS} days</span>
-      </div>
-      <div className="deficit-stats-wrap">
-        <div className="deficit-stat">
-          <div className="deficit-stat-label">
-            <span className="deficit-swatch" data-series="tdee" aria-hidden="true" />
-            Maintenance
-          </div>
-          <div className="big">
-            {latest ? `${formatNumber(latest.tdeeRounded)} kcal/day` : "—"}
-            {latest ? (
-              <span className="tdee-hero-range">
-                {" "}
-                (likely {formatTdeeRange(latest.tdeeSdLow, latest.tdeeSdHigh)})
-              </span>
-            ) : null}
-          </div>
-          <p className="deficit-stat-label">
-            {latest && eatenRounded != null && lossDisplay != null ? (
-              <>
-                You average {formatNumber(eatenRounded)}, losing about {lossDisplay} kg a week
-              </>
-            ) : (
-              "Your average intake and weight trend appear once enough data is in."
-            )}
-          </p>
-          {latest ? (
-            <div className="tdee-breakdown">
-              <div className="tdee-bar" aria-hidden="true">
-                <div className="tdee-bar-base" style={{ width: `${basePct}%` }} />
-                <div className="tdee-bar-workout" style={{ width: `${100 - basePct}%` }} />
-                {whoopTickPct != null ? (
-                  <span className="tdee-bar-whoop" style={{ left: `${whoopTickPct}%` }}>
-                    <span className="tdee-bar-tick" />
-                  </span>
-                ) : null}
-              </div>
-              {latest.whoopAvg != null ? (
-                <p className="deficit-stat-label">
-                  WHOOP {formatNumber(Math.round(latest.whoopAvg / 10) * 10)} · Base{" "}
-                  {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
-                </p>
-              ) : (
-                <p className="deficit-stat-label">
-                  Base {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
-                </p>
-              )}
-            </div>
-          ) : null}
+      <h2>Energy burn</h2>
+      <p className="chart-kicker">
+        <span className="deficit-swatch" data-series="maint" aria-hidden="true" />
+        Maintenance
+      </p>
+      <p className="chart-figure">
+        {rounded == null ? "—" : `${formatNumber(rounded)} kcal/day`}
+        {range ? <span className="tdee-hero-range"> (likely {range})</span> : null}
+      </p>
+      <p className="chart-sub">
+        {latest && eatenRounded != null && lossDisplay != null
+          ? `You average ${formatNumber(eatenRounded)} · about ${lossDisplay} kg/week`
+          : "Your average intake and weight trend appear once enough data is in."}
+      </p>
+      <ScrollableChartWrap condensed={false} pointCount={series.length}>
+        <div className="chart-wrap chart-wrap-tdee">
+          <canvas ref={canvasRef} aria-label="Energy burn chart" />
         </div>
-      </div>
-      <div className="chart-wrap chart-wrap-tdee">
-        <canvas ref={canvasRef} aria-label="Energy burn chart" />
-      </div>
+      </ScrollableChartWrap>
+      <p className="note">{caption}</p>
     </section>
   );
 }

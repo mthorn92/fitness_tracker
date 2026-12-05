@@ -1,5 +1,7 @@
 import { fixedTdeeCumulativeForChartDays } from "@/lib/deficit";
 import { formatNumber, parseIsoDate, shiftIsoDate } from "@/lib/format";
+import { ANCHOR_TDEE_KCAL, blendedMaintenance, logDayNumber } from "@/lib/maintenance-blend";
+import { maintenanceForCompletedDays } from "@/lib/observed-tdee";
 
 export const CHART_RANGES = [
   { id: "14d", label: "14d", name: "14 days" },
@@ -105,6 +107,8 @@ export type DietChartModel = {
   weightAvg7: Array<number | null>;
   deficitWhoop: Array<number | null>;
   deficitFixed: Array<number | null>;
+  /** Blended maintenance minus food, on the same days as the fixed line. */
+  deficitDaily: Array<number | null>;
   kcal: Array<number | null>;
   whoopKcal: Array<number | null>;
   proteinG: Array<number | null>;
@@ -214,6 +218,7 @@ type ChartPoint = {
   whoopKcal: number | null;
   deficitCumulative: number | null;
   fixedCumulative: number | null;
+  dailyCumulative: number | null;
   inProgress: boolean;
   /** False for an open today, so partial intake stays out of the period average. */
   includeInAverage: boolean;
@@ -236,6 +241,7 @@ function bucketWeek(days: ChartPoint[]): ChartPoint {
     whoopKcal: sumOfLogged(days.map((day) => day.whoopKcal)),
     deficitCumulative: lastLogged(days.map((day) => day.deficitCumulative)),
     fixedCumulative: lastLogged(days.map((day) => day.fixedCumulative)),
+    dailyCumulative: lastLogged(days.map((day) => day.dailyCumulative)),
     inProgress: days.some((day) => day.inProgress),
     includeInAverage: false,
   };
@@ -268,6 +274,7 @@ function emptyModel(
     weightAvg7: [],
     deficitWhoop: [],
     deficitFixed: [],
+    deficitDaily: [],
     kcal: [],
     whoopKcal: [],
     proteinG: [],
@@ -314,6 +321,7 @@ function toSeries(
     weightAvg7: points.map((point) => point.weightAvg7),
     deficitWhoop: points.map((point) => point.deficitCumulative),
     deficitFixed: points.map((point) => point.fixedCumulative),
+    deficitDaily: points.map((point) => point.dailyCumulative),
     kcal: points.map((point) => point.kcal),
     whoopKcal: points.map((point) => point.whoopKcal),
     proteinG: points.map((point) => point.proteinG),
@@ -363,6 +371,8 @@ export function buildDietChartModel(input: {
   today?: string | null;
   /** Selected day. A faint band is drawn when it falls inside the plotted window. */
   highlightDate?: string | null;
+  /** Extra weigh-ins. Day rows already carry weight_kg. */
+  weights?: ReadonlyArray<{ date: string; kg: number }>;
 }): DietChartModel {
   const end = input.days.reduce<string | null>((latest, day) => {
     if (latest == null || day.date > latest) return day.date;
@@ -377,7 +387,35 @@ export function buildDietChartModel(input: {
       foodKcal: day.kcal,
       whoopKcal: day.whoop_burn_kcal,
     })),
+    ANCHOR_TDEE_KCAL,
   );
+  const startDate = input.days.reduce(
+    (min, day) => (day.date < min ? day.date : min),
+    input.days[0]?.date ?? end,
+  );
+  const maintenance = maintenanceForCompletedDays({
+    days: input.days.map((day) => ({
+      date: day.date,
+      kcal: day.kcal,
+      weight_kg: day.weight_kg,
+      whoop_burn_kcal: day.whoop_burn_kcal,
+      cycle_closed: day.cycle_closed,
+      complete: day.complete,
+    })),
+    weights: input.weights,
+    today: input.today ?? shiftIsoDate(end, 1),
+  });
+  let dailyRunning = 0;
+  const dailyValues = input.days.map((day) => {
+    if (day.deficit_kcal == null) return null;
+    const food = finiteOrNull(day.kcal);
+    const burn = finiteOrNull(day.whoop_burn_kcal);
+    if (food != null && burn != null) {
+      const calculated = maintenance.get(day.date)?.tdee ?? null;
+      dailyRunning += blendedMaintenance(logDayNumber(startDate, day.date), calculated) - food;
+    }
+    return dailyRunning;
+  });
   const visible: ChartPoint[] = [];
   input.days.forEach((day, index) => {
     if (day.date > end) return;
@@ -392,6 +430,7 @@ export function buildDietChartModel(input: {
       whoopKcal: isOpenToday(day, input.today) ? null : finiteOrNull(day.whoop_burn_kcal),
       deficitCumulative: day.deficit_kcal == null ? null : finiteOrNull(day.cumulative_deficit_kcal),
       fixedCumulative: finiteOrNull(fixed.values[index]),
+      dailyCumulative: finiteOrNull(dailyValues[index]),
       inProgress: isOpenToday(day, input.today),
       includeInAverage: !isOpenToday(day, input.today),
     });

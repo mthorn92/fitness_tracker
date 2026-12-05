@@ -5,7 +5,6 @@ import { phaseLengthDays, phaseProgress, type CaloriePhase } from "@/lib/phases"
 import type { DietDashboardView } from "@/lib/types";
 import type { WeighIn } from "@/lib/weight-delta";
 
-const CLAW_BACK_KCAL_THRESHOLD = 100;
 const COUNTDOWN_RING = 96;
 const COUNTDOWN_STROKE = 5;
 const COUNTDOWN_RADIUS = (COUNTDOWN_RING - COUNTDOWN_STROKE) / 2;
@@ -13,11 +12,6 @@ const COUNTDOWN_CIRCUMFERENCE = 2 * Math.PI * COUNTDOWN_RADIUS;
 
 function kcalDigits(value: number): 0 | 1 {
   return Number.isInteger(value) ? 0 : 1;
-}
-
-function bufferLabel(bufferKcal: number): string {
-  const rounded = Math.round(bufferKcal);
-  return `−${formatNumber(Math.abs(rounded))} to claw back`;
 }
 
 function avgDeltaParen(average: CalorieAverage): string {
@@ -66,12 +60,14 @@ function phaseWeightSubtitle(
 
 function MacroRow({
   label,
+  macro,
   current,
   target,
   unit,
   warnWhenOver,
 }: {
   label: string;
+  macro: "protein" | "carbs" | "fat" | "water";
   current: number;
   target: number;
   unit: string;
@@ -88,6 +84,7 @@ function MacroRow({
       </div>
       <div
         className={`daily-macro-bar${over ? " over" : ""}`}
+        data-macro={macro}
         role="meter"
         aria-label={label}
         aria-valuemin={0}
@@ -210,10 +207,6 @@ export function DietTodayCard({
           ? `${formatNumber(Math.abs(Math.round((latest.kg - data.goal_weight_kg) * 10) / 10), 1)} to goal`
           : "—",
       };
-  const clawBack =
-    rolling && rolling.deltaKcal > CLAW_BACK_KCAL_THRESHOLD && rolling.bufferKcal < 0
-      ? bufferLabel(rolling.bufferKcal)
-      : null;
   const phaseAvg = phase?.average ?? null;
   const dayOf = phase && phaseDays > 0 ? phaseDays - phase.daysLeft + 1 : 0;
   const phaseProgressShare = phase ? phaseProgress(selected, phase.phase) : 0;
@@ -270,7 +263,6 @@ export function DietTodayCard({
               )}
             </span>
           </div>
-          {clawBack ? <p className="daily-claw-back">{clawBack}</p> : null}
           <div className="daily-stat-line">
             <span className="daily-stat-k">7-day change</span>
             <span
@@ -295,6 +287,7 @@ export function DietTodayCard({
         <div className="daily-macros">
           <MacroRow
             label="Protein"
+            macro="protein"
             current={today.protein_g}
             target={targets.protein_g}
             unit="g"
@@ -302,14 +295,16 @@ export function DietTodayCard({
           />
           <MacroRow
             label="Carbs"
+            macro="carbs"
             current={today.carbs_g}
             target={targets.carbs_g}
             unit="g"
             warnWhenOver
           />
-          <MacroRow label="Fat" current={today.fat_g} target={targets.fat_g} unit="g" warnWhenOver />
+          <MacroRow label="Fat" macro="fat" current={today.fat_g} target={targets.fat_g} unit="g" warnWhenOver />
           <MacroRow
             label="Water"
+            macro="water"
             current={today.water_l}
             target={targets.water_l}
             unit="L"

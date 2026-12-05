@@ -182,7 +182,10 @@ function finiteKcal(value: number | null | undefined): number | null {
  * today still open, and days with no food, do not invent a deficit). A
  * plotted day that does not count stays flat. Days the chart skips are null.
  */
-export function fixedTdeeCumulativeForChartDays(days: FixedTdeeChartDay[]): FixedTdeeChartSeries {
+export function fixedTdeeCumulativeForChartDays(
+  days: FixedTdeeChartDay[],
+  assumedTdeeKcal = ASSUMED_TDEE_KCAL,
+): FixedTdeeChartSeries {
   let cumulative = 0;
   let sawPlotted = false;
   const values = days.map((day) => {
@@ -191,7 +194,7 @@ export function fixedTdeeCumulativeForChartDays(days: FixedTdeeChartDay[]): Fixe
     const food = finiteKcal(day.foodKcal);
     const burn = finiteKcal(day.whoopKcal);
     if (food != null && burn != null) {
-      cumulative += fixedTdeeDailyDeficitKcal(food);
+      cumulative += fixedTdeeDailyDeficitKcal(food, assumedTdeeKcal);
     }
     return cumulative;
   });

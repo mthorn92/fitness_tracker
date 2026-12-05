@@ -416,6 +416,80 @@ export function buildObservedTdeeModel(input: {
   return { latest, points: visible, budgetKcal };
 }
 
+export type DayMaintenance = {
+  tdee: number | null;
+  tdeeSe: number | null;
+  eatenAvg: number | null;
+  whoopAvg: number | null;
+};
+
+/**
+ * Maintenance, eaten average, and WHOOP average for every completed day.
+ * Partial windows still return the averages they can; regression TDEE stays
+ * null until the weight sample is large enough. Does not change the food budget.
+ */
+export function maintenanceForCompletedDays(input: {
+  days: readonly ObservedTdeeDay[];
+  weights?: readonly ObservedTdeeWeight[];
+  today: string;
+}): Map<string, DayMaintenance> {
+  const result = new Map<string, DayMaintenance>();
+  const sortedDays = [...input.days].sort((a, b) => a.date.localeCompare(b.date));
+  const dayByDate = new Map(sortedDays.map((day) => [day.date, day]));
+  const completed = (date: string, day?: ObservedTdeeDay) => {
+    if (date > input.today) return false;
+    if (date < input.today) return true;
+    const row = day ?? dayByDate.get(date);
+    return row?.cycle_closed === true || row?.complete === true;
+  };
+
+  const weights = new Map<string, number>();
+  for (const point of input.weights ?? []) {
+    const kg = finite(point.kg);
+    if (kg == null || !completed(point.date)) continue;
+    weights.set(point.date, kg);
+  }
+  for (const day of sortedDays) {
+    const kg = finite(day.weight_kg);
+    if (kg == null || !completed(day.date)) continue;
+    weights.set(day.date, kg);
+  }
+
+  const eatenSamples: Sample[] = [];
+  const whoopSamples: Sample[] = [];
+  const dates: string[] = [];
+  const seen = new Set<string>();
+  for (const day of sortedDays) {
+    if (!completed(day.date) || seen.has(day.date)) continue;
+    seen.add(day.date);
+    dates.push(day.date);
+    const eaten = finite(day.kcal);
+    if (eaten != null) eatenSamples.push({ date: day.date, value: eaten });
+    const burn = finite(day.whoop_burn_kcal);
+    if (burn != null && day.cycle_closed === true) {
+      whoopSamples.push({ date: day.date, value: burn });
+    }
+  }
+
+  for (const date of dates) {
+    const metrics = metricsForWindow({
+      endDate: date,
+      days: sortedDays,
+      weights,
+      eatenSamples,
+      whoopSamples,
+      completed,
+    });
+    result.set(date, {
+      tdee: metrics.tdee,
+      tdeeSe: metrics.tdeeSe,
+      eatenAvg: metrics.eatenAvg,
+      whoopAvg: metrics.whoopAvg,
+    });
+  }
+  return result;
+}
+
 /** "2,576–2,969" for a maintenance range using display rounding to tens. */
 export function formatTdeeRange(low: number, high: number): string {
   return `${formatNumber(round10(low))}–${formatNumber(round10(high))}`;

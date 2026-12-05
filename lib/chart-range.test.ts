@@ -204,7 +204,7 @@ test("cumulative lines keep history from before the selected window", () => {
 
   assert.deepEqual(model.labels, ["2026-10-01", "2026-11-13"]);
   assert.deepEqual(model.deficitWhoop, [500, 1200]);
-  assert.deepEqual(model.deficitFixed, [700, 1600]);
+  assert.deepEqual(model.deficitFixed, [800, 1800]);
 });
 
 test("an open today stays off the WHOOP line and the averages", () => {
