@@ -502,6 +502,7 @@ export function buildDietDashboardView(
       cumulative_deficit_kcal: runningCumulative,
       strain: day?.strain ?? day?.whoop?.strain ?? null,
       recovery_pct: day?.recovery_pct ?? day?.whoop?.recovery_score ?? null,
+      exercise_kcal: exerciseKcalForDate(data, iso),
     };
   });
 
@@ -557,6 +558,7 @@ export function buildDietDashboardView(
     strain: selectedLog?.strain ?? selectedLog?.whoop?.strain ?? chartRow?.strain ?? null,
     recovery_pct:
       selectedLog?.recovery_pct ?? selectedLog?.whoop?.recovery_score ?? chartRow?.recovery_pct ?? null,
+    exercise_kcal: exerciseKcalForDate(data, selected),
   };
   const tomorrowDate = shiftIsoDate(today, 1);
   const tomorrowFoods = (data.days[tomorrowDate]?.foods ?? []).filter(

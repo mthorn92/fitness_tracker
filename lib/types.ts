@@ -346,6 +346,8 @@ export type DietDashboardDay = {
   cumulative_deficit_kcal: number | null;
   strain: number | null;
   recovery_pct: number | null;
+  /** Sum of that day's exercise kcal (dashboard-only, not in /api/log). */
+  exercise_kcal: number;
 };
 
 export type DietDashboardView = {
