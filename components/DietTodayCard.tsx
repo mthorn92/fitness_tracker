@@ -1,6 +1,6 @@
-import { rollingCalorieAverage, type CalorieAverage } from "@/lib/calorie-average";
+import { rollingNutrientMeans, type NutrientMeans } from "@/lib/calorie-average";
 import { clampPercent, formatNumber, shiftIsoDate } from "@/lib/format";
-import { formatWeightDelta, latestWeighIn, weightWindowDelta, type WeightDelta } from "@/lib/weight-delta";
+import { formatWeightDelta, latestWeighIn, rollingWeightDelta, type WeightDelta } from "@/lib/weight-delta";
 import { phaseLengthDays, phaseProgress, type CaloriePhase } from "@/lib/phases";
 import type { DietDashboardView } from "@/lib/types";
 import type { WeighIn } from "@/lib/weight-delta";
@@ -14,20 +14,23 @@ function kcalDigits(value: number): 0 | 1 {
   return Number.isInteger(value) ? 0 : 1;
 }
 
-function avgDeltaParen(average: CalorieAverage): string {
-  const d = average.deltaKcal;
-  if (d === 0) return "(0)";
-  const sign = d > 0 ? "+" : "−";
-  return `(${sign}${formatNumber(Math.abs(d))})`;
-}
+const SPAN_COLUMNS = [
+  { key: "1w", label: "1W", days: 7 },
+  { key: "2w", label: "2W", days: 14 },
+  { key: "3w", label: "3W", days: 21 },
+] as const;
 
-function changeValue(delta: WeightDelta): { text: string; tone: "down" | "up" | "flat" } {
+function spanWeight(delta: WeightDelta): { text: string; tone: "down" | "up" | "flat" } {
   const shown = formatWeightDelta(delta.deltaKg);
   if (shown.direction === "none" || delta.deltaKg == null) return { text: "—", tone: "flat" };
-  if (shown.direction === "flat") return { text: "0.0 kg", tone: "flat" };
+  if (shown.direction === "flat") return { text: "0.0", tone: "flat" };
   const kg = formatNumber(Math.abs(Math.round(delta.deltaKg * 10) / 10), 1);
   const sign = shown.direction === "down" ? "−" : "+";
-  return { text: `${sign}${kg} kg`, tone: shown.direction === "down" ? "down" : "up" };
+  return { text: `${sign}${kg}`, tone: shown.direction === "down" ? "down" : "up" };
+}
+
+function formatMean(value: number | null, digits: number): string {
+  return value == null ? "—" : formatNumber(value, digits);
 }
 
 function phaseWeightSubtitle(
@@ -179,24 +182,26 @@ export function DietTodayCard({
   const { today, targets } = data;
   const kcal = today.kcal ?? 0;
   const digits = kcalDigits(kcal);
-  const kcalOver = kcal > targets.calories_kcal;
-  const kcalRemaining = targets.calories_kcal - kcal;
-  const kcalLeftLabel = kcalOver
-    ? `${formatNumber(Math.abs(kcalRemaining), digits)} over`
-    : `${formatNumber(kcalRemaining, digits)} left`;
   const kcalLabel = formatNumber(kcal, digits);
   const selected = today.date;
   const asOf = selected < calendarToday ? selected : calendarToday;
   const averageAnchor = selected < calendarToday ? shiftIsoDate(selected, 1) : calendarToday;
-  const loggedDays = data.days.map((day) => ({ date: day.date, kcal: day.kcal }));
-  const rolling = rollingCalorieAverage(loggedDays, averageAnchor, targets.calories_kcal);
+  const nutrientDays = data.days.map((day) => ({
+    date: day.date,
+    kcal: day.kcal,
+    protein_g: day.protein_g,
+    carbs_g: day.carbs_g,
+    fat_g: day.fat_g,
+    water_l: day.water_l,
+  }));
+  const spans = SPAN_COLUMNS.map((column) => {
+    const nutrients: NutrientMeans = rollingNutrientMeans(nutrientDays, averageAnchor, column.days);
+    const delta = rollingWeightDelta(data.weight_points, asOf, column.days);
+    return { ...column, nutrients, weight: spanWeight(delta), weightDetail: delta.detail };
+  });
   const phase = data.phase_board;
   const phaseDays = phase ? phaseLengthDays(phase.phase) : 0;
   const lastDay = phase?.daysLeft === 1;
-  const week = weightWindowDelta(data.weight_points, asOf, 7);
-  const span21 = weightWindowDelta(data.weight_points, asOf, 21);
-  const weekValue = changeValue(week);
-  const span21Value = changeValue(span21);
   const latest = latestWeighIn(data.weight_points, asOf);
   const weightSub = phase
     ? phaseWeightSubtitle(data.weight_points, phase.phase, asOf, data.goal_weight_kg)
@@ -207,7 +212,6 @@ export function DietTodayCard({
           ? `${formatNumber(Math.abs(Math.round((latest.kg - data.goal_weight_kg) * 10) / 10), 1)} to goal`
           : "—",
       };
-  const phaseAvg = phase?.average ?? null;
   const dayOf = phase && phaseDays > 0 ? phaseDays - phase.daysLeft + 1 : 0;
   const phaseProgressShare = phase ? phaseProgress(selected, phase.phase) : 0;
 
@@ -219,7 +223,6 @@ export function DietTodayCard({
           <p className="daily-hero-val">
             {kcalLabel} <span className="daily-hero-unit">kcal</span>
           </p>
-          <p className={`daily-hero-sub${kcalOver ? " is-over" : " is-under"}`}>{kcalLeftLabel}</p>
         </div>
         <div className="daily-hero daily-hero-weight">
           <p className="daily-hero-val">
@@ -236,52 +239,56 @@ export function DietTodayCard({
         </div>
         <div className="daily-rule" aria-hidden="true" />
 
-        <div className="daily-stat-lines">
-          <div className="daily-stat-line">
-            <span className="daily-stat-k">7-day avg</span>
-            <span className="daily-stat-v">
-              {rolling ? (
-                <>
-                  {formatNumber(rolling.averageKcal)}{" "}
-                  <span className="daily-stat-delta">{avgDeltaParen(rolling)}</span>
-                </>
-              ) : (
-                "—"
-              )}
-            </span>
-          </div>
-          <div className="daily-stat-line">
-            <span className="daily-stat-k">Phase avg</span>
-            <span className="daily-stat-v">
-              {phaseAvg ? (
-                <>
-                  {formatNumber(phaseAvg.averageKcal)}{" "}
-                  <span className="daily-stat-delta">{avgDeltaParen(phaseAvg)}</span>
-                </>
-              ) : (
-                "—"
-              )}
-            </span>
-          </div>
-          <div className="daily-stat-line">
-            <span className="daily-stat-k">7-day change</span>
-            <span
-              className={`daily-stat-v${weekValue.tone !== "flat" ? ` is-${weekValue.tone}` : ""}`}
-              title={week.detail}
-            >
-              {weekValue.text}
-            </span>
-          </div>
-          <div className="daily-stat-line">
-            <span className="daily-stat-k">21-day change</span>
-            <span
-              className={`daily-stat-v${span21Value.tone !== "flat" ? ` is-${span21Value.tone}` : ""}`}
-              title={span21.detail}
-            >
-              {span21Value.text}
-            </span>
-          </div>
-        </div>
+        <table className="daily-span" aria-label="1, 2 and 3 week averages">
+          <thead>
+            <tr>
+              <th scope="col" />
+              {spans.map((span) => (
+                <th key={span.key} scope="col">
+                  {span.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Calories kcal</th>
+              {spans.map((span) => (
+                <td key={span.key}>{formatMean(span.nutrients.kcal, 0)}</td>
+              ))}
+            </tr>
+            <tr>
+              <th scope="row">Weight kg</th>
+              {spans.map((span) => (
+                <td
+                  key={span.key}
+                  className={span.weight.tone === "flat" ? undefined : `is-${span.weight.tone}`}
+                  title={span.weight.text === "—" ? undefined : span.weightDetail}
+                >
+                  {span.weight.text}
+                </td>
+              ))}
+            </tr>
+            {(
+              [
+                ["protein", "Protein g", "proteinG"],
+                ["carbs", "Carbs g", "carbsG"],
+                ["fat", "Fat g", "fatG"],
+                ["water", "Water L", "waterL"],
+              ] as const
+            ).map(([macro, label, field]) => (
+              <tr key={macro}>
+                <th scope="row">
+                  <span className="daily-span-dot" data-macro={macro} aria-hidden="true" />
+                  {label}
+                </th>
+                {spans.map((span) => (
+                  <td key={span.key}>{formatMean(span.nutrients[field], macro === "water" ? 2 : 1)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <div className="daily-rule daily-rule-end" aria-hidden="true" />
 
         <div className="daily-macros">

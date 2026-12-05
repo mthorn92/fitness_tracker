@@ -12,6 +12,7 @@
   --maint: #8a1868;
   --bar-under: #bed6c8;
   --bar-over: #e5bdb8;
+  --bar-missing: #d4d1cb;
   --guide: #6b6964;
   --bg: #f6f4f0;
   --card: #fff;
@@ -54,6 +55,7 @@
     --maint: #e89ac8;
     --bar-under: #3a524a;
     --bar-over: #5a3d3a;
+    --bar-missing: #4a4b4e;
     --guide: #9a9791;
     --bg: #121314;
     --card: #1b1c1e;
@@ -627,7 +629,7 @@ body {
     flex: 1 1 auto;
     min-height: 0;
     align-content: space-evenly;
-    row-gap: 8px;
+    row-gap: 6px;
     column-gap: 16px;
   }
 
@@ -638,15 +640,10 @@ body {
     padding-bottom: 0;
   }
 
-  .dashboard[data-tab="diet"] .daily-stat-lines {
-    padding-top: 0;
-    row-gap: 8px;
-  }
-
-  .dashboard[data-tab="diet"] .daily-stat-k,
-  .dashboard[data-tab="diet"] .daily-stat-v,
+  .dashboard[data-tab="diet"] .daily-span,
+  .dashboard[data-tab="diet"] .daily-rule,
   .dashboard[data-tab="diet"] .daily-rule-end {
-    margin-top: 0;
+    margin: 0;
   }
 
   .dashboard[data-tab="diet"] .daily-macros {
@@ -778,6 +775,7 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   column-gap: 1rem;
+  row-gap: 6px;
   align-items: start;
 }
 
@@ -837,65 +835,83 @@ body {
 }
 
 .daily-rule-end {
-  margin-top: 0.75rem;
+  margin: 0;
 }
 
-.daily-stat-lines {
+.daily-span {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: 1rem;
-  row-gap: 0.18rem;
-  padding-top: 0.75rem;
-}
-
-.daily-stat-line {
-  display: contents;
-}
-
-.daily-stat-k {
-  margin-top: 0.35rem;
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 450;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-}
-
-.daily-stat-line:first-child .daily-stat-k,
-.daily-stat-line:first-child .daily-stat-v {
-  margin-top: 0;
-}
-
-.daily-stat-v {
-  margin-top: 0.35rem;
-  justify-self: start;
-  text-align: left;
-  color: var(--ink);
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
   font-variant-numeric: tabular-nums;
+}
+
+.daily-span th,
+.daily-span td {
+  padding: 0;
   font-size: 0.78rem;
   font-weight: 560;
   letter-spacing: -0.02em;
-  line-height: 1.35;
+  line-height: 1.2;
+  text-align: right;
   white-space: nowrap;
 }
 
-.daily-stat-line:first-child .daily-stat-v {
-  margin-top: 0;
-}
-
-.daily-stat-delta {
-  font-weight: 500;
+.daily-span thead th {
+  padding-bottom: 4px;
   color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
-.daily-stat-v.is-down {
+.daily-span tbody tr + tr th,
+.daily-span tbody tr + tr td {
+  padding-top: 4px;
+}
+
+.daily-span th[scope="row"] {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 450;
+  font-variant-numeric: normal;
+}
+
+.daily-span td {
+  width: 4.4rem;
+  color: var(--ink);
+}
+
+.daily-span tbody tr:first-child th,
+.daily-span tbody tr:first-child td {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.daily-span td.is-down {
   color: var(--good);
+  font-weight: 650;
 }
 
-.daily-stat-v.is-up {
+.daily-span td.is-up {
   color: var(--warn);
+  font-weight: 650;
 }
+
+.daily-span-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 99px;
+  background: var(--muted);
+  vertical-align: 0.05em;
+}
+
+.daily-span-dot[data-macro="protein"] { background: var(--protein); }
+.daily-span-dot[data-macro="carbs"] { background: var(--carbs); }
+.daily-span-dot[data-macro="fat"] { background: var(--fat); }
+.daily-span-dot[data-macro="water"] { background: var(--water); }
 
 .daily-claw-back {
   grid-column: 1 / -1;

@@ -138,6 +138,38 @@ export function weightWindowDelta(
   return emptyDelta(windowDays, "Not enough weigh-ins yet");
 }
 
+/**
+ * 7-day mean ending `asOf`, minus the 7-day mean ending `windowDays` earlier.
+ * A partial earlier window still uses the weigh-ins that exist. There is no
+ * raw weigh-in fallback: either mean missing means no delta.
+ */
+export function rollingWeightDelta(
+  points: readonly WeighIn[],
+  asOf: string,
+  windowDays: number,
+): WeightDelta {
+  if (windowDays < 1) return emptyDelta(windowDays, "Not enough weigh-ins yet");
+  const unique = finitePoints(points, asOf);
+  if (unique.length === 0) return emptyDelta(windowDays, "Not enough weigh-ins yet");
+
+  const compareDate = shiftIsoDate(asOf, -windowDays);
+  const currentStart = shiftIsoDate(asOf, -(ROLLING_DAYS - 1));
+  const pastStart = shiftIsoDate(compareDate, -(ROLLING_DAYS - 1));
+  const currentAvg = meanBetween(unique, currentStart, asOf);
+  const pastAvg = meanBetween(unique, pastStart, compareDate);
+  if (currentAvg == null || pastAvg == null) return emptyDelta(windowDays, "Not enough weigh-ins yet");
+
+  return {
+    windowDays,
+    deltaKg: currentAvg - pastAvg,
+    method: "rolling",
+    label: `Last ${windowDays} days`,
+    detail: `7-day average ending ${formatWeightDate(asOf)} versus 7-day average ending ${formatWeightDate(compareDate)}`,
+    earlierDate: compareDate,
+    currentDate: asOf,
+  };
+}
+
 /** Most recent weigh-in on or before `asOf`. */
 export function latestWeighIn(points: readonly WeighIn[], asOf: string): WeighIn | null {
   const unique = finitePoints(points, asOf);

@@ -103,20 +103,27 @@ function weightYBounds(values: Array<number | null | undefined>): { min: number;
 function splitBurnBars(
   kcal: Array<number | null>,
   whoop: Array<number | null>,
-  budget: number,
-): { under: Array<number | null>; over: Array<number | null> } {
+): { under: Array<number | null>; over: Array<number | null>; missing: Array<number | null> } {
   const under: Array<number | null> = [];
   const over: Array<number | null> = [];
+  const missing: Array<number | null> = [];
   for (let index = 0; index < kcal.length; index += 1) {
     const food = kcal[index];
     if (food == null) {
       under.push(null);
       over.push(null);
+      missing.push(null);
       continue;
     }
     const burn = whoop[index];
-    const limit = burn != null ? burn : budget;
-    if (food <= limit) {
+    if (burn == null) {
+      under.push(null);
+      over.push(null);
+      missing.push(food);
+      continue;
+    }
+    missing.push(null);
+    if (food <= burn) {
       under.push(food);
       over.push(null);
     } else {
@@ -124,7 +131,7 @@ function splitBurnBars(
       over.push(food);
     }
   }
-  return { under, over };
+  return { under, over, missing };
 }
 
 function lastFinite(values: Array<number | null>): number {
@@ -387,6 +394,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const maint = cssVar("--maint", "#8a1868");
       const barUnder = cssVar("--bar-under", "#bed6c8");
       const barOver = cssVar("--bar-over", "#e5bdb8");
+      const barMissing = cssVar("--bar-missing", "#d4d1cb");
       const guide = cssVar("--guide", muted);
       const guideLine = hexAlpha(guide, 0.55);
       const goalLine = hexAlpha(guide, 0.7);
@@ -397,7 +405,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const scrollable = !condensed && count > CHART_VISIBLE_DAYS;
       const single = count < 2;
       const proteinStat = formatProteinPerDay(model.averages.proteinPerDay);
-      const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal), model.targets.calories_kcal);
+      const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal));
       const weightOpts = baseOpts("kg");
       const weightBounds = weightYBounds([...model.weightKg, ...model.weightAvg7, model.goalWeightKg]);
       const deficitOpts = baseOpts("kcal", true);
@@ -436,7 +444,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
           rules: [{ value, color: guideLine, dash: [], width: 1 }],
         });
 
-      const seriesLegend = (rank: Record<string, number>) => ({
+      const seriesLegend = (rank: Record<string, number>, hidden: ReadonlySet<string> = new Set()) => ({
         display: true,
         position: "bottom" as const,
         labels: {
@@ -446,6 +454,9 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
           boxHeight: 8,
           padding: 12,
           font: { size: 11 },
+          filter(item: { text: string }) {
+            return !hidden.has(item.text);
+          },
           sort(a: { text: string }, b: { text: string }) {
             return (rank[a.text] ?? 50) - (rank[b.text] ?? 50);
           },
@@ -634,6 +645,17 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                         order: 5,
                         pointStyle: "rect",
                       } as ChartDataset,
+                      {
+                        type: "bar",
+                        label: "No WHOOP",
+                        data: burnBars.missing,
+                        backgroundColor: barMissing,
+                        borderWidth: 0,
+                        borderRadius: 3,
+                        grouped: false,
+                        order: 5,
+                        pointStyle: "rect",
+                      } as ChartDataset,
                     ]
                   : []),
                 {
@@ -671,30 +693,21 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                       } as ChartDataset,
                     ]
                   : []),
-                guideLineDataset(
-                  model.targets.calories_kcal.toLocaleString("en-AU"),
-                  model.targets.calories_kcal,
-                ),
               ],
             },
             options: {
-              ...(scrollable
-                ? baseOpts("kcal", true)
-                : targetScale(
-                    "kcal",
-                    model.targets.calories_kcal,
-                    [...model.kcal, ...model.whoopKcal, model.averages.kcalLine],
-                    false,
-                  )),
+              ...baseOpts("kcal", true),
               animation: scrollable ? { duration: 220 } : false,
               plugins: {
-                legend: seriesLegend({
-                  Under: 0,
-                  Over: 1,
-                  "WHOOP burn": 2,
-                  "Avg eaten": 3,
-                  [model.targets.calories_kcal.toLocaleString("en-AU")]: 4,
-                }),
+                legend: seriesLegend(
+                  {
+                    Under: 0,
+                    Over: 1,
+                    "WHOOP burn": 2,
+                    "Avg eaten": 3,
+                  },
+                  new Set(["No WHOOP"]),
+                ),
                 tooltip: chartHoverTooltip("kcal"),
               },
             },
@@ -707,10 +720,9 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                         slice.push(model.kcal[i], model.whoopKcal[i]);
                       }
                       return slice;
-                    }, { beginAtZero: true, referenceLines: [model.targets.calories_kcal] }),
+                    }, { beginAtZero: true }),
                   ]
                 : []),
-              ...(single ? [solidRule(model.targets.calories_kcal)] : []),
               selectedBand(model.highlightIndex, accent),
             ],
         },
@@ -1028,21 +1040,13 @@ export function WeightChartTile({
 
 export function CaloriesChartTile({
   canvasRef,
-  data,
   model,
 }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
-  data: DietDashboardView;
   model: DietChartModel;
 }) {
-  const daily = data.targets.calories_kcal.toLocaleString("en-AU");
   const avg = model.averages.kcalLine ?? model.averages.kcalPerDay;
   const avgRounded = avg == null ? null : Math.round(avg);
-  const delta = avgRounded == null ? null : avgRounded - data.targets.calories_kcal;
-  const deltaText =
-    delta == null
-      ? null
-      : `${delta > 0 ? "+" : delta < 0 ? "−" : ""}${formatNumber(Math.abs(delta))} vs the ${daily} kcal budget`;
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="burn">
       <h2>Calories vs WHOOP burn</h2>
@@ -1051,17 +1055,12 @@ export function CaloriesChartTile({
         Avg eaten
       </p>
       <p className="chart-figure">{avgRounded == null ? "—" : `${formatNumber(avgRounded)} kcal/day`}</p>
-      {deltaText ? <p className="chart-sub">{deltaText}</p> : null}
       <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
         <div className="chart-wrap">
           <canvas ref={canvasRef} aria-label="Calories versus WHOOP burn chart" />
         </div>
       </ScrollableChartWrap>
-      <p className="note">
-        {model.condensed
-          ? `WHOOP burn trend. The solid line is the ${daily} kcal guide.`
-          : `Food vs closed-day WHOOP burn. Green under, red over. The solid line is the ${daily} kcal guide.${model.openToday ? " Today is in progress." : ""}`}
-      </p>
+      <p className="note">Food vs closed-day WHOOP burn. Green under, red over. Today is in progress.</p>
     </section>
   );
 }
