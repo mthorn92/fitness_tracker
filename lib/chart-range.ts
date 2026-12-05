@@ -10,29 +10,42 @@ export const CHART_RANGES = [
 
 export type ChartRangeId = (typeof CHART_RANGES)[number]["id"];
 
-/** Daily bars, matching the dashboard before a range was chosen. */
+/** All off (28-day scroll). Persisted as `14d`; legacy `1m` maps here too. */
 export const DEFAULT_CHART_RANGE: ChartRangeId = "14d";
+
+/** Visible day count when All is off. */
+export const CHART_VISIBLE_DAYS = 28;
 
 export function isChartRange(value: string | null | undefined): value is ChartRangeId {
   return value === "14d" || value === "1m" || value === "6m" || value === "all";
 }
 
-export function parseChartRange(value: string | string[] | undefined): ChartRangeId {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return isChartRange(raw) ? raw : DEFAULT_CHART_RANGE;
+/** Maps legacy range values to the stored on/off preference. */
+export function normalizeChartRange(value: string | null | undefined): ChartRangeId {
+  if (value === "6m" || value === "all") return "all";
+  if (value === "14d" || value === "1m") return "14d";
+  return DEFAULT_CHART_RANGE;
 }
 
-/** 6 months and all time collapse daily bars into weeks. */
-export function isWeeklyChartRange(range: ChartRangeId): boolean {
+export function parseChartRange(value: string | string[] | undefined): ChartRangeId {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw) return DEFAULT_CHART_RANGE;
+  return normalizeChartRange(raw);
+}
+
+/** Full-history condensed view (trend lines only, no scroll). */
+export function chartAllEnabled(range: ChartRangeId): boolean {
   return range === "6m" || range === "all";
 }
 
-/** Inclusive start, or null when the range is all history. */
-export function chartRangeStart(range: ChartRangeId, endDate: string): string | null {
-  if (range === "all") return null;
-  if (range === "14d") return shiftIsoDate(endDate, -13);
-  if (range === "1m") return addCalendarMonths(endDate, -1);
-  return addCalendarMonths(endDate, -6);
+/** @deprecated Weekly buckets removed; kept for callers that read the flag. */
+export function isWeeklyChartRange(_range: ChartRangeId): boolean {
+  return false;
+}
+
+/** Server data window: charts scroll client-side over the full log. */
+export function chartRangeStart(_range: ChartRangeId, _endDate: string): string | null {
+  return null;
 }
 
 export function addCalendarMonths(iso: string, months: number): string {
@@ -84,6 +97,8 @@ export type DietChartTargets = {
 
 export type DietChartModel = {
   weekly: boolean;
+  /** Full history fitted in tile; hides daily bars/dots. */
+  condensed: boolean;
   labels: string[];
   goalWeightKg: number;
   weightKg: Array<number | null>;
@@ -237,10 +252,16 @@ function groupWeeks(days: ChartPoint[]): ChartPoint[] {
   return [...groups.keys()].sort().map((start) => bucketWeek(groups.get(start) ?? []));
 }
 
-function emptyModel(weekly: boolean, goalWeightKg: number, targets: DietChartTargets): DietChartModel {
+function emptyModel(
+  weekly: boolean,
+  condensed: boolean,
+  goalWeightKg: number,
+  targets: DietChartTargets,
+): DietChartModel {
   const factor = weekly ? 7 : 1;
   return {
     weekly,
+    condensed,
     labels: [],
     goalWeightKg,
     weightKg: [],
@@ -277,6 +298,7 @@ function toSeries(
   targets: DietChartTargets,
   days: ChartPoint[],
   highlightIndex: number | null,
+  condensed: boolean,
 ): DietChartModel {
   const factor = weekly ? 7 : 1;
   const counted = days.filter((day) => day.includeInAverage);
@@ -285,6 +307,7 @@ function toSeries(
   const waterPerDay = meanOfLogged(counted.map((day) => day.waterL));
   return {
     weekly,
+    condensed,
     labels: points.map((point) => point.label),
     goalWeightKg,
     weightKg: points.map((point) => point.weightKg),
@@ -341,12 +364,12 @@ export function buildDietChartModel(input: {
   /** Selected day. A faint band is drawn when it falls inside the plotted window. */
   highlightDate?: string | null;
 }): DietChartModel {
-  const weekly = isWeeklyChartRange(input.range);
   const end = input.days.reduce<string | null>((latest, day) => {
     if (latest == null || day.date > latest) return day.date;
     return latest;
   }, null);
-  if (end == null) return emptyModel(weekly, input.goalWeightKg, input.targets);
+  const condensed = chartAllEnabled(input.range);
+  if (end == null) return emptyModel(false, condensed, input.goalWeightKg, input.targets);
 
   const fixed = fixedTdeeCumulativeForChartDays(
     input.days.map((day) => ({
@@ -355,10 +378,9 @@ export function buildDietChartModel(input: {
       whoopKcal: day.whoop_burn_kcal,
     })),
   );
-  const start = chartRangeStart(input.range, end);
   const visible: ChartPoint[] = [];
   input.days.forEach((day, index) => {
-    if (day.date > end || (start != null && day.date < start)) return;
+    if (day.date > end) return;
     visible.push({
       date: day.date,
       label: day.label,
@@ -375,20 +397,22 @@ export function buildDietChartModel(input: {
     });
   });
   visible.sort((a, b) => a.date.localeCompare(b.date));
-  const points = weekly ? groupWeeks(visible) : visible;
+  const points = visible;
+  const averageDays = condensed
+    ? visible
+    : visible.length <= CHART_VISIBLE_DAYS
+      ? visible
+      : visible.slice(-CHART_VISIBLE_DAYS);
   const highlight = input.highlightDate;
   const highlightIndex =
-    highlight == null
-      ? null
-      : points.findIndex((point) =>
-          weekly ? weekStartMonday(highlight) === point.date : point.date === highlight,
-        );
+    highlight == null ? null : points.findIndex((point) => point.date === highlight);
   return toSeries(
     points,
-    weekly,
+    false,
     input.goalWeightKg,
     input.targets,
-    visible,
+    averageDays,
     highlightIndex != null && highlightIndex >= 0 ? highlightIndex : null,
+    condensed,
   );
 }

@@ -35,6 +35,7 @@ import type { StravaWorkoutsModel } from "@/lib/strava-workouts";
 import {
   buildDietChartModel,
   isChartRange,
+  normalizeChartRange,
   type ChartRangeId,
 } from "@/lib/chart-range";
 import type { DietDashboardView, FoodItem } from "@/lib/types";
@@ -96,7 +97,7 @@ function emitTab() {
 function readStoredRange(): ChartRangeId | null {
   try {
     const stored = localStorage.getItem(RANGE_STORAGE_KEY);
-    return isChartRange(stored) ? stored : null;
+    return isChartRange(stored) ? normalizeChartRange(stored) : null;
   } catch {
     return null;
   }
@@ -137,8 +138,8 @@ function emitRange() {
 
 function currentRange(fallback: ChartRangeId): ChartRangeId {
   const fromUrl = new URLSearchParams(window.location.search).get("range");
-  if (isChartRange(fromUrl)) return fromUrl;
-  return readStoredRange() ?? fallback;
+  if (isChartRange(fromUrl)) return normalizeChartRange(fromUrl);
+  return readStoredRange() ?? normalizeChartRange(fallback);
 }
 
 function currentTab(fallback: DashboardTab): DashboardTab {
@@ -237,7 +238,17 @@ export function Dashboard({
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get("range");
     if (isChartRange(fromUrl)) {
-      writeStoredRange(fromUrl);
+      const normalized = normalizeChartRange(fromUrl);
+      writeStoredRange(normalized);
+      if (normalized !== fromUrl) {
+        params.set("range", normalized);
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${window.location.pathname}?${params.toString()}${window.location.hash}`,
+        );
+        emitRange();
+      }
       return;
     }
     const stored = readStoredRange();
@@ -279,8 +290,9 @@ export function Dashboard({
   }
 
   function selectRange(next: ChartRangeId) {
-    writeStoredRange(next);
-    writeRangeUrl(next);
+    const normalized = normalizeChartRange(next);
+    writeStoredRange(normalized);
+    writeRangeUrl(normalized);
     emitRange();
   }
 

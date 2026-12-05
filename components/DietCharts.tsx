@@ -4,10 +4,12 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { DASHBOARD_TAB_EVENT } from "@/components/dashboard-tab";
 import type { Chart, ChartConfiguration, ChartDataset, Plugin, TooltipItem } from "chart.js";
 import {
+  CHART_VISIBLE_DAYS,
   formatKcalPerDay,
   formatProteinPerDay,
   type DietChartModel,
 } from "@/lib/chart-range";
+import { yBoundsForValues } from "@/lib/chart-visible-scale";
 import { formatAverageLabel, proteinAxis, targetAxis } from "@/lib/chart-scale";
 import { formatChartHoverValue, type ChartHoverUnit } from "@/lib/chart-tooltip";
 import { fixedTdeeCumulativeForChartDays, fixedTdeeSeriesLabel } from "@/lib/deficit";
@@ -360,6 +362,8 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const labels = model.labels;
       const series = (values: unknown[]) => values.map(chartPoint);
       const count = labels.length;
+      const condensed = model.condensed;
+      const scrollable = !condensed && count > CHART_VISIBLE_DAYS;
       const single = count < 2;
       const kcalAverage = averageDataset(model.averages.kcalLine, count);
       const proteinAverage = averageDataset(model.averages.proteinLine, count);
@@ -414,16 +418,20 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             data: {
               labels,
               datasets: [
-                {
-                  label: model.weekly ? "Weekly avg" : "Daily",
-                  data: series(model.weightKg),
-                  borderColor: "transparent",
-                  backgroundColor: hexAlpha(ink, 0.35),
-                  pointRadius: 4,
-                  pointHoverRadius: 5,
-                  showLine: false,
-                  order: 2,
-                },
+                ...(!condensed
+                  ? [
+                      {
+                        label: "Daily",
+                        data: series(model.weightKg),
+                        borderColor: "transparent",
+                        backgroundColor: hexAlpha(ink, 0.35),
+                        pointRadius: 4,
+                        pointHoverRadius: 5,
+                        showLine: false,
+                        order: 2,
+                      },
+                    ]
+                  : []),
                 {
                   label: "7-day avg",
                   data: series(model.weightAvg7),
@@ -448,8 +456,27 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
               ],
             },
-            options: baseOpts("kg"),
+            options: {
+              ...baseOpts("kg"),
+              animation: scrollable ? { duration: 220 } : false,
+            },
             plugins: [
+              ...(scrollable
+                ? [
+                    scrollWindowYScale(
+                      "scrollYWeight",
+                      count,
+                      (from, to) => {
+                        const slice: Array<number | null> = [];
+                        for (let i = from; i <= to; i += 1) {
+                          slice.push(model.weightKg[i], model.weightAvg7[i]);
+                        }
+                        return slice;
+                      },
+                      { referenceLines: [model.goalWeightKg] },
+                    ),
+                  ]
+                : []),
               ...(single
                 ? [
                     chartGuides({
@@ -474,6 +501,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             },
             options: {
               ...baseOpts("kcal", true),
+              animation: scrollable ? { duration: 220 } : false,
               plugins: {
                 legend: {
                   display: true,
@@ -491,23 +519,45 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 tooltip: chartHoverTooltip("kcal"),
               },
             },
-            plugins: [selectedBand(model.highlightIndex, accent)],
+            plugins: [
+              ...(scrollable
+                ? [
+                    scrollWindowYScale(
+                      "scrollYDeficit",
+                      count,
+                      (from, to) => {
+                        const slice: Array<number | null> = [];
+                        for (let i = from; i <= to; i += 1) {
+                          slice.push(model.deficitWhoop[i], model.deficitFixed[i]);
+                        }
+                        return slice;
+                      },
+                      { beginAtZero: true },
+                    ),
+                  ]
+                : []),
+              selectedBand(model.highlightIndex, accent),
+            ],
         },
         {
             type: "bar",
             data: {
               labels,
               datasets: [
-                {
-                  type: "bar",
-                  label: "Food",
-                  data: series(model.kcal),
-                  backgroundColor: foodFill,
-                  borderColor: food,
-                  borderWidth: model.inProgress.map((flag) => (flag ? 1 : 0)),
-                  borderRadius: 3,
-                  order: 2,
-                } as ChartDataset,
+                ...(!condensed
+                  ? [
+                      {
+                        type: "bar",
+                        label: "Food",
+                        data: series(model.kcal),
+                        backgroundColor: foodFill,
+                        borderColor: food,
+                        borderWidth: model.inProgress.map((flag) => (flag ? 1 : 0)),
+                        borderRadius: 3,
+                        order: 2,
+                      } as ChartDataset,
+                    ]
+                  : []),
                 {
                   type: "line",
                   label: "WHOOP burn",
@@ -515,7 +565,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   borderColor: burn,
                   backgroundColor: burn,
                   borderWidth: 2.2,
-                  pointRadius: 3,
+                  pointRadius: condensed ? 0 : 3,
                   tension: 0.2,
                   spanGaps: true,
                   order: 1,
@@ -525,18 +575,32 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               ],
             },
             options: {
-              ...targetScale(
-                "kcal",
-                model.targets.calories_kcal,
-                [...model.kcal, ...model.whoopKcal, model.averages.kcalLine],
-                model.averages.kcalLine != null,
-              ),
+              ...(scrollable
+                ? baseOpts("kcal", true)
+                : targetScale(
+                    "kcal",
+                    model.targets.calories_kcal,
+                    [...model.kcal, ...model.whoopKcal, model.averages.kcalLine],
+                    model.averages.kcalLine != null,
+                  )),
+              animation: scrollable ? { duration: 220 } : false,
               plugins: {
                 legend: { display: true, position: "bottom" as const, labels: hideAverage },
                 tooltip: averageTooltip(kcalStat, "kcal"),
               },
             },
             plugins: [
+              ...(scrollable
+                ? [
+                    scrollWindowYScale("scrollYKcal", count, (from, to) => {
+                      const slice: Array<number | null> = [];
+                      for (let i = from; i <= to; i += 1) {
+                        slice.push(model.kcal[i], model.whoopKcal[i]);
+                      }
+                      return slice;
+                    }, { beginAtZero: true, referenceLines: [model.targets.calories_kcal] }),
+                  ]
+                : []),
               ...guidesFor(model.averages.kcalLine, kcalMark, [
                 { value: model.targets.calories_kcal, color: muted, dash: [5, 4], width: 1.25 },
               ]),
@@ -548,15 +612,19 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             data: {
               labels,
               datasets: [
-                {
-                  type: "bar",
-                  label: "Protein",
-                  data: series(model.proteinG),
-                  backgroundColor: proteinFill,
-                  borderColor: accent,
-                  borderWidth: model.inProgress.map((flag) => (flag ? 1 : 0)),
-                  borderRadius: 3,
-                } as ChartDataset,
+                ...(!condensed
+                  ? [
+                      {
+                        type: "bar",
+                        label: "Protein",
+                        data: series(model.proteinG),
+                        backgroundColor: proteinFill,
+                        borderColor: accent,
+                        borderWidth: model.inProgress.map((flag) => (flag ? 1 : 0)),
+                        borderRadius: 3,
+                      } as ChartDataset,
+                    ]
+                  : []),
                 targetLine(
                   `${model.targets.protein_g.toLocaleString("en-AU")} g`,
                   model.targets.protein_g,
@@ -574,18 +642,32 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 10,
                 13,
               ),
+              animation: scrollable ? { duration: 220 } : false,
               plugins: {
                 legend: { display: true, position: "bottom" as const, labels: hideAverage },
                 tooltip: averageTooltip(proteinStat, "g"),
               },
             },
             plugins: [
+              ...(scrollable
+                ? [
+                    scrollWindowYScale("scrollYProtein", count, (from, to) => {
+                      const slice: Array<number | null> = [];
+                      for (let i = from; i <= to; i += 1) {
+                        slice.push(model.proteinG[i]);
+                      }
+                      return slice;
+                    }, { beginAtZero: true, referenceLines: [model.targets.protein_g] }),
+                  ]
+                : []),
               ...guidesFor(model.averages.proteinLine, proteinMark, [
                 { value: model.targets.protein_g, color: muted, dash: [5, 4], width: 1.25 },
               ]),
             ],
         },
       ];
+
+      const scrollCleanups: Array<() => void> = [];
 
       const canvases = [weightCanvas, deficitCanvas, caloriesCanvas, proteinCanvas].map(
         (slot) => slot.current,
@@ -602,17 +684,16 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
           // Chart.js otherwise forces border-box, and Safari then collapses the bitmap.
           node.style.boxSizing = "content-box";
           const config = configs[index];
-          created.push(
-            new Chart(node, {
-              ...config,
-              options: {
-                ...config.options,
-                responsive: false,
-                animation: false,
-                devicePixelRatio: pixelRatio,
-              },
-            }),
-          );
+          const chart = new Chart(node, {
+            ...config,
+            options: {
+              ...config.options,
+              responsive: false,
+              devicePixelRatio: pixelRatio,
+            },
+          });
+          if (scrollable) bindPlotScroll(chart, scrollCleanups);
+          created.push(chart);
         } catch (error) {
           console.error("Chart failed to start:", node.getAttribute("aria-label"), error);
         }
@@ -702,6 +783,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
         window.removeEventListener("pageshow", redraw);
         window.removeEventListener("orientationchange", redraw);
         document.removeEventListener(DASHBOARD_TAB_EVENT, onTab);
+        for (const fn of scrollCleanups) fn();
         for (const chart of created) chart.destroy();
       };
       if (disposed) release();
@@ -725,6 +807,86 @@ function PeriodAverage({ text }: { text: string | null }) {
   return <p className="chart-stat">{text}</p>;
 }
 
+export function ScrollableChartWrap({
+  condensed,
+  pointCount,
+  children,
+}: {
+  condensed: boolean;
+  pointCount: number;
+  children: React.ReactNode;
+}) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const span = condensed ? 1 : Math.max(1, pointCount / CHART_VISIBLE_DAYS);
+
+  useEffect(() => {
+    if (condensed) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const jump = () => {
+      el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    };
+    jump();
+    const frame = requestAnimationFrame(jump);
+    return () => cancelAnimationFrame(frame);
+  }, [condensed, pointCount]);
+
+  if (condensed) return <div className="chart-plot">{children}</div>;
+
+  return (
+    <div
+      className="chart-plot chart-plot--scroll"
+      data-can-scroll={pointCount > CHART_VISIBLE_DAYS ? "true" : undefined}
+    >
+      {pointCount > CHART_VISIBLE_DAYS ? <span className="chart-earlier-hint">‹ earlier</span> : null}
+      <div
+        className="chart-plot-viewport"
+        ref={viewportRef}
+        style={{ ["--plot-span" as string]: String(span) }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function scrollWindowYScale(
+  id: string,
+  labelCount: number,
+  valuesForIndices: (from: number, to: number) => Array<number | null | undefined>,
+  options: { beginAtZero?: boolean; referenceLines?: number[] } = {},
+): Plugin {
+  return {
+    id,
+    beforeUpdate(chart) {
+      const viewport = chart.canvas.closest(".chart-plot-viewport");
+      if (!(viewport instanceof HTMLElement)) return;
+      if (viewport.scrollWidth <= viewport.clientWidth + 1) return;
+      const area = chart.chartArea;
+      const plotWidth = area?.width ?? viewport.clientWidth;
+      if (plotWidth < 8 || labelCount < 2) return;
+      const dayPx = plotWidth / labelCount;
+      const start = Math.max(0, Math.floor(viewport.scrollLeft / dayPx));
+      const end = Math.min(labelCount - 1, start + CHART_VISIBLE_DAYS);
+      const bounds = yBoundsForValues(valuesForIndices(start, end), options);
+      const y = chart.options.scales?.y;
+      if (!bounds || !y || typeof y !== "object") return;
+      (y as { min?: number; max?: number }).min = bounds.min;
+      (y as { min?: number; max?: number }).max = bounds.max;
+    },
+  };
+}
+
+function bindPlotScroll(chart: Chart, release: Array<() => void>) {
+  const viewport = chart.canvas.closest(".chart-plot-viewport");
+  if (!(viewport instanceof HTMLElement)) return;
+  const onScroll = () => {
+    chart.update("none");
+  };
+  viewport.addEventListener("scroll", onScroll, { passive: true });
+  release.push(() => viewport.removeEventListener("scroll", onScroll));
+}
+
 export function WeightChartTile({
   canvasRef,
   model,
@@ -735,12 +897,14 @@ export function WeightChartTile({
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="weight">
       <h2>Weight</h2>
-      <div className="chart-wrap">
-        <canvas ref={canvasRef} aria-label="Weight chart" />
-      </div>
+      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+        <div className="chart-wrap">
+          <canvas ref={canvasRef} aria-label="Weight chart" />
+        </div>
+      </ScrollableChartWrap>
       <p className="note">
-        {model.weekly
-          ? "Faint dots are weekly average weigh-ins. The bold line is a 7-day rolling average. Dashed line is the "
+        {model.condensed
+          ? "7-day rolling average across all history. Dashed line is the "
           : "Faint dots are daily weigh-ins. The bold line is a 7-day rolling average. Dashed line is the "}
         {model.goalWeightKg} kg goal.
       </p>
@@ -758,17 +922,18 @@ export function CaloriesChartTile({
   model: DietChartModel;
 }) {
   const daily = data.targets.calories_kcal.toLocaleString("en-AU");
-  const weeklyTarget = model.targets.calories_kcal.toLocaleString("en-AU");
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="burn">
       <h2>Calories vs WHOOP burn</h2>
       <PeriodAverage text={formatKcalPerDay(model.averages.kcalPerDay)} />
-      <div className="chart-wrap">
-        <canvas ref={canvasRef} aria-label="Calories versus WHOOP burn chart" />
-      </div>
+      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+        <div className="chart-wrap">
+          <canvas ref={canvasRef} aria-label="Calories versus WHOOP burn chart" />
+        </div>
+      </ScrollableChartWrap>
       <p className="note">
-        {model.weekly
-          ? `Weekly food vs WHOOP burn. Dashed is ${weeklyTarget} kcal. Planned days aren’t shown.`
+        {model.condensed
+          ? `WHOOP burn trend with full history. Dashed is ${daily} kcal food target. Planned days aren’t shown.`
           : `Food vs closed-day WHOOP burn. Dashed is ${daily} kcal.${model.openToday ? " Today is in progress." : ""} Planned days aren’t shown.`}
       </p>
     </section>
@@ -815,15 +980,16 @@ export function DeficitChartTile({
           </div>
         </div>
       </div>
-      <div className="chart-wrap">
-        <canvas
-          ref={canvasRef}
-          aria-label={`Cumulative deficit chart comparing WHOOP burn with ${fixedTdeeSeriesLabel()}`}
-        />
-      </div>
+      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+        <div className="chart-wrap">
+          <canvas
+            ref={canvasRef}
+            aria-label={`Cumulative deficit chart comparing WHOOP burn with ${fixedTdeeSeriesLabel()}`}
+          />
+        </div>
+      </ScrollableChartWrap>
       <p className="note">
         WHOOP is burn minus food. {fixedTdeeSeriesLabel()} uses that burn. Kg at {kcalPerKg} kcal/kg.
-        {model.weekly ? " Points are week-end totals." : ""}
         {data.in_progress_label ? ` ${data.in_progress_label} isn’t counted yet.` : ""}
       </p>
     </section>
@@ -893,12 +1059,14 @@ export function ProteinChartTile({
       {todayRow ? (
         <TodayMeter label={meterLabel} current={todayRow.protein_g} target={data.targets.protein_g} unit="g" />
       ) : null}
-      <div className="chart-wrap">
-        <canvas ref={proteinRef} aria-label="Protein chart" />
-      </div>
+      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+        <div className="chart-wrap">
+          <canvas ref={proteinRef} aria-label="Protein chart" />
+        </div>
+      </ScrollableChartWrap>
       <p className="note">
-        {model.weekly
-          ? `Weekly totals. Dashed line is ${proteinWeekly} g. Violet line is the daily average, drawn ×7.`
+        {model.condensed
+          ? `Average protein trend vs ${proteinDaily} g target.`
           : `Daily protein vs ${proteinDaily} g. Violet line averages completed days.`}
         {model.openToday ? " Today’s bar is in progress." : ""}
       </p>

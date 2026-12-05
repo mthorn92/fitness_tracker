@@ -34,28 +34,24 @@ function day(partial: Partial<RangeDay> & { date: string }): RangeDay {
   };
 }
 
-test("an unknown range falls back to 14 days", () => {
+test("an unknown range falls back to All off (28-day scroll)", () => {
   assert.equal(parseChartRange(undefined), "14d");
   assert.equal(parseChartRange(""), "14d");
   assert.equal(parseChartRange("nope"), "14d");
   assert.equal(parseChartRange(["all", "14d"]), "all");
-  assert.equal(parseChartRange("6m"), "6m");
-  assert.equal(isWeeklyChartRange("14d"), false);
-  assert.equal(isWeeklyChartRange("1m"), false);
-  assert.equal(isWeeklyChartRange("6m"), true);
-  assert.equal(isWeeklyChartRange("all"), true);
+  assert.equal(parseChartRange("6m"), "all");
+  assert.equal(parseChartRange("1m"), "14d");
+  assert.equal(isWeeklyChartRange("6m"), false);
+  assert.equal(isWeeklyChartRange("all"), false);
 });
 
-test("range starts are inclusive calendar windows", () => {
-  assert.equal(chartRangeStart("14d", "2026-11-13"), "2026-10-31");
-  assert.equal(chartRangeStart("1m", "2026-11-13"), "2026-10-13");
-  assert.equal(chartRangeStart("1m", "2026-03-31"), "2026-02-28");
-  assert.equal(addCalendarMonths("2026-01-31", -1), "2025-12-31");
-  assert.equal(chartRangeStart("6m", "2026-11-13"), "2026-05-13");
+test("chart data loads the full log for client-side scroll", () => {
+  assert.equal(chartRangeStart("14d", "2026-11-13"), null);
   assert.equal(chartRangeStart("all", "2026-11-13"), null);
+  assert.equal(addCalendarMonths("2026-01-31", -1), "2025-12-31");
 });
 
-test("14 days keeps daily bars and drops days outside the window", () => {
+test("All off keeps daily bars across the full log", () => {
   const model = buildDietChartModel({
     days: [
       day({ date: "2026-10-30", kcal: 9000, protein_g: 10, water_l: 9 }),
@@ -69,18 +65,19 @@ test("14 days keeps daily bars and drops days outside the window", () => {
   });
 
   assert.equal(model.weekly, false);
-  assert.deepEqual(model.labels, ["2026-10-31", "2026-11-13"]);
-  assert.deepEqual(model.kcal, [1000, 2000]);
+  assert.equal(model.condensed, false);
+  assert.deepEqual(model.labels, ["2026-10-30", "2026-10-31", "2026-11-13"]);
+  assert.deepEqual(model.kcal, [9000, 1000, 2000]);
   assert.equal(model.targets.calories_kcal, 2000);
   assert.equal(model.targets.protein_g, 170);
   assert.equal(model.targets.water_l, 3);
   assert.equal(model.goalWeightKg, 95);
-  assert.equal(model.averages.kcalPerDay, 1500);
-  assert.equal(model.averages.kcalLine, 1500);
-  assert.deepEqual(model.weightAvg7, [2, 3]);
+  assert.equal(model.averages.kcalPerDay, 4000);
+  assert.equal(model.averages.kcalLine, 4000);
+  assert.deepEqual(model.weightAvg7, [1, 2, 3]);
 });
 
-test("weekly buckets sum intake, average weight, and keep the 7-day line", () => {
+test("All on keeps daily points (no weekly buckets) and condenses the tile", () => {
   const model = buildDietChartModel({
     days: [
       day({
@@ -125,19 +122,13 @@ test("weekly buckets sum intake, average weight, and keep the 7-day line", () =>
   assert.equal(weekStartMonday("2026-11-08"), "2026-11-02");
   assert.equal(weekStartMonday("2026-11-09"), "2026-11-09");
   assert.equal(formatWeekStartLabel("2026-11-09"), "9 Nov");
-  assert.equal(model.weekly, true);
-  assert.deepEqual(model.labels, ["2 Nov", "9 Nov"]);
-  assert.deepEqual(model.kcal, [500, 3000]);
-  assert.deepEqual(model.proteinG, [40, 100]);
-  assert.deepEqual(model.waterL, [1, 5]);
-  assert.deepEqual(model.whoopKcal, [1800, 3000]);
-  assert.deepEqual(model.weightKg, [70, 90]);
-  assert.notEqual(model.weightKg[1], 180);
-  assert.deepEqual(model.weightAvg7, [90, 92]);
-  assert.equal(model.goalWeightKg, 95);
-  assert.equal(model.targets.calories_kcal, 14000);
-  assert.equal(model.targets.protein_g, 1190);
-  assert.equal(model.targets.water_l, 21);
+  assert.equal(model.weekly, false);
+  assert.equal(model.condensed, true);
+  assert.deepEqual(model.labels, ["2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11"]);
+  assert.deepEqual(model.kcal, [500, 1000, null, 2000]);
+  assert.deepEqual(model.proteinG, [40, 100, null, 0]);
+  assert.deepEqual(model.weightAvg7, [90, 90, 91, 92]);
+  assert.equal(model.targets.calories_kcal, 2000);
 });
 
 test("period averages skip days without logged data and stay per day", () => {
@@ -161,11 +152,9 @@ test("period averages skip days without logged data and stay per day", () => {
     goalWeightKg: 95,
   });
 
-  assert.equal(model.weekly, true);
-  assert.deepEqual(model.kcal, [6000, 7000]);
+  assert.equal(model.condensed, true);
   assert.equal(model.averages.kcalPerDay, 1300);
-  assert.equal(model.averages.kcalLine, 9100);
-  assert.notEqual(model.averages.kcalLine, 6500);
+  assert.equal(model.averages.kcalLine, 1300);
   assert.equal(meanOfLogged([2000, null, 1000]), 1500);
   assert.equal(sumOfLogged([2000, null, 1000]), 3000);
   assert.equal(averageLineValue(1300, true), 9100);
@@ -182,9 +171,9 @@ test("a partial week still uses the full weekly target", () => {
     goalWeightKg: 95,
   });
   assert.deepEqual(model.kcal, [1800]);
-  assert.equal(model.targets.calories_kcal, 14000);
+  assert.equal(model.targets.calories_kcal, 2000);
   assert.equal(model.averages.kcalPerDay, 1800);
-  assert.equal(model.averages.kcalLine, 12600);
+  assert.equal(model.averages.kcalLine, 1800);
   assert.equal(model.weightKg[0], 99);
   assert.equal(model.weightAvg7[0], 104);
 });
@@ -213,9 +202,9 @@ test("cumulative lines keep history from before the selected window", () => {
     goalWeightKg: 95,
   });
 
-  assert.deepEqual(model.labels, ["2026-11-13"]);
-  assert.deepEqual(model.deficitWhoop, [1200]);
-  assert.deepEqual(model.deficitFixed, [1600]);
+  assert.deepEqual(model.labels, ["2026-10-01", "2026-11-13"]);
+  assert.deepEqual(model.deficitWhoop, [500, 1200]);
+  assert.deepEqual(model.deficitFixed, [700, 1600]);
 });
 
 test("an open today stays off the WHOOP line and the averages", () => {
@@ -297,10 +286,10 @@ test("weekly totals keep today's food and drop an open WHOOP burn", () => {
     today: "2026-11-15",
   });
 
-  assert.equal(model.weekly, true);
-  assert.deepEqual(model.kcal, [2400]);
-  assert.deepEqual(model.whoopKcal, [2200]);
-  assert.deepEqual(model.inProgress, [true]);
+  assert.equal(model.condensed, true);
+  assert.deepEqual(model.kcal, [2000, 400]);
+  assert.deepEqual(model.whoopKcal, [2200, null]);
+  assert.deepEqual(model.inProgress, [false, true]);
   assert.equal(model.averages.kcalPerDay, 2000);
   assert.equal(model.averages.proteinPerDay, 150);
   assert.equal(model.averages.waterPerDay, 3);
