@@ -483,6 +483,18 @@ body {
     min-height: 0;
   }
 
+  .dashboard[data-tab="diet"] .chart-tile .chart-plot--scroll .chart-plot-viewport {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dashboard[data-tab="diet"] .chart-tile .chart-plot--scroll .chart-plot-viewport > .chart-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    align-self: stretch;
+  }
+
   .dashboard[data-tab="diet"] .chart-tile .chart-wrap,
   .dashboard[data-tab="diet"] .chart-tile .chart-wrap.chart-wrap-mini {
     flex: 1 1 auto;
@@ -1520,7 +1532,6 @@ body {
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
 
 .tdee-hero {
@@ -1534,6 +1545,13 @@ body {
 .tdee-hero-value {
   font-size: clamp(1.55rem, 4.5vw, 1.85rem);
   font-weight: 750;
+}
+
+.tdee-hero-range {
+  font-size: 0.85rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: -0.02em;
 }
 
 .tdee-summary {
