@@ -1439,7 +1439,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
             {latest ? (
               <>
                 Eat below this and you lose weight.{" "}
-                <span className="tile-meta">Likely {formatTdeeRange(latest.tdeeLow, latest.tdeeHigh)}.</span>
+                <span className="tile-meta">Likely {formatTdeeRange(latest.tdeeSdLow, latest.tdeeSdHigh)}.</span>
               </>
             ) : (
               "Eat below this and you lose weight."
