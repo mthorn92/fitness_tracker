@@ -1088,6 +1088,37 @@ function linePointRadius(series: Array<number | null>): number {
   return series.filter((value) => value != null).length < 2 ? 3.5 : 0;
 }
 
+const TDEE_CHART_Y_MIN = 1800;
+const TDEE_CHART_Y_MAX = 3600;
+const MAINTENANCE_BAND_LABEL_PREFIX = "__maintenanceBand";
+
+function clipTdeeChartY(value: number): number {
+  return Math.min(TDEE_CHART_Y_MAX, Math.max(TDEE_CHART_Y_MIN, value));
+}
+
+function isHiddenTdeeSeries(label: string): boolean {
+  return label.includes("Budget") || label.startsWith(MAINTENANCE_BAND_LABEL_PREFIX);
+}
+
+function maintenanceBandBounds(
+  points: Array<{ maintenance: number | null; maintenanceSe: number | null }>,
+): { lower: Array<number | null>; upper: Array<number | null> } {
+  const lower: Array<number | null> = [];
+  const upper: Array<number | null> = [];
+  for (const point of points) {
+    const center = point.maintenance;
+    const se = point.maintenanceSe;
+    if (center == null || se == null) {
+      lower.push(null);
+      upper.push(null);
+      continue;
+    }
+    lower.push(clipTdeeChartY(center - se));
+    upper.push(clipTdeeChartY(center + se));
+  }
+  return { lower, upper };
+}
+
 function tdeeBudgetLabelPlugin(budget: number, label: string, color: string, card: string): Plugin {
   return {
     id: "tdeeBudgetLabel",
@@ -1149,6 +1180,9 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
     const labels = observed.points.map((point) => point.label);
     const dates = observed.points.map((point) => point.date);
     const maintenance = observed.points.map((point) => chartPoint(point.maintenance));
+    const bandBounds = maintenanceBandBounds(observed.points);
+    const bandLower = bandBounds.lower.map((value) => chartPoint(value));
+    const bandUpper = bandBounds.upper.map((value) => chartPoint(value));
     const eatenAvg = observed.points.map((point) => chartPoint(point.eatenAvg));
     const whoopAvg = observed.points.map((point) => chartPoint(point.whoopAvg));
     const budget = observed.budgetKcal;
@@ -1186,12 +1220,43 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
       Chart.defaults.font.size = 11;
       Chart.defaults.color = muted;
-      const hover = chartHoverTooltip("kcal", null, (label) => label.includes("Budget"));
+      const hover = chartHoverTooltip("kcal", null, isHiddenTdeeSeries);
+      const bandStroke = hexAlpha(tdee, 0.38);
+      const bandFill = hexAlpha(tdee, 0.11);
       const config: ChartConfiguration = {
         type: "line",
         data: {
           labels,
           datasets: [
+            {
+              type: "line",
+              label: `${MAINTENANCE_BAND_LABEL_PREFIX}Lower`,
+              data: bandLower,
+              borderColor: bandStroke,
+              borderDash: [3, 3],
+              borderWidth: 1,
+              pointRadius: 0,
+              pointHoverRadius: 0,
+              tension: 0.25,
+              spanGaps: false,
+              fill: false,
+              order: 5,
+            },
+            {
+              type: "line",
+              label: `${MAINTENANCE_BAND_LABEL_PREFIX}Upper`,
+              data: bandUpper,
+              borderColor: bandStroke,
+              borderDash: [3, 3],
+              borderWidth: 1,
+              pointRadius: 0,
+              pointHoverRadius: 0,
+              tension: 0.25,
+              spanGaps: false,
+              fill: "-1",
+              backgroundColor: bandFill,
+              order: 5,
+            },
             {
               type: "line",
               label: "Maintenance",
@@ -1266,7 +1331,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
                 padding: 16,
                 font: { size: 12 },
                 filter(item) {
-                  return item.text !== "Budget";
+                  return !isHiddenTdeeSeries(item.text);
                 },
               },
             },
@@ -1289,8 +1354,8 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
               border: { display: false },
             },
             y: {
-              min: 1800,
-              max: 3600,
+              min: TDEE_CHART_Y_MIN,
+              max: TDEE_CHART_Y_MAX,
               grid: { color: line, drawTicks: false },
               ticks: { color: muted, callback: (value) => formatKTick(value) },
               border: { display: false },

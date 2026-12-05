@@ -30,6 +30,8 @@ export type ObservedTdeePoint = {
   label: string;
   /** Rolling 21-day maintenance TDEE (OLS weight trend). */
   maintenance: number | null;
+  /** ±1σ band half-width from the window regression (SE of maintenance TDEE). */
+  maintenanceSe: number | null;
   eatenAvg: number | null;
   whoopAvg: number | null;
   /** whoop_burn_kcal on D when that cycle is closed. */
@@ -195,6 +197,8 @@ export type WindowMetrics = {
   tdee: number | null;
   tdeeLow: number | null;
   tdeeHigh: number | null;
+  /** Standard error of the maintenance TDEE estimate from the weight slope SE. */
+  tdeeSe: number | null;
   eatenAvg: number | null;
   lossKgPerWeek: number | null;
   whoopAvg: number | null;
@@ -223,6 +227,7 @@ export function metricsForWindow(input: {
       tdee: null,
       tdeeLow: null,
       tdeeHigh: null,
+      tdeeSe: null,
       eatenAvg,
       lossKgPerWeek: null,
       whoopAvg,
@@ -237,8 +242,9 @@ export function metricsForWindow(input: {
   const slopeHigh = slope + t * slopeSe;
   const tdeeLow = tdeeFromSlope(eatenAvg, slopeHigh);
   const tdeeHigh = tdeeFromSlope(eatenAvg, slopeLow);
+  const tdeeSe = slopeSe * KCAL_PER_KG;
   const lossKgPerWeek = Math.max(0, -slope * 7);
-  return { tdee, tdeeLow, tdeeHigh, eatenAvg, lossKgPerWeek, whoopAvg, workoutKcal };
+  return { tdee, tdeeLow, tdeeHigh, tdeeSe, eatenAvg, lossKgPerWeek, whoopAvg, workoutKcal };
 }
 
 function hasPlot(point: ObservedTdeePoint): boolean {
@@ -328,6 +334,7 @@ export function buildObservedTdeeModel(input: {
       date,
       label: dayMonthLabel(date),
       maintenance: metrics?.tdee ?? null,
+      maintenanceSe: metrics?.tdeeSe ?? null,
       eatenAvg: metrics?.eatenAvg ?? null,
       whoopAvg: metrics?.whoopAvg ?? null,
       whoopDaily: whoopOn.get(date) ?? null,
