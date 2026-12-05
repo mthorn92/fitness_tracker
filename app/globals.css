@@ -487,6 +487,18 @@ body {
     min-height: 0;
   }
 
+  .dashboard[data-tab="diet"] .chart-tile .chart-plot--scroll .chart-plot-viewport {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dashboard[data-tab="diet"] .chart-tile .chart-plot--scroll .chart-plot-viewport > .chart-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    align-self: stretch;
+  }
+
   .dashboard[data-tab="diet"] .chart-tile .chart-wrap,
   .dashboard[data-tab="diet"] .chart-tile .chart-wrap.chart-wrap-mini {
     flex: 1 1 auto;
@@ -1500,14 +1512,21 @@ body {
   margin-top: 0.18rem;
 }
 
-.tdee-tile .deficit-stat > .deficit-stat-label + .deficit-stat-label,
-.tdee-tile .deficit-stat > .note + .deficit-stat-label {
+.tdee-tile .deficit-stat > .big + .deficit-stat-label,
+.tdee-tile .deficit-stat > .deficit-stat-label + .deficit-stat-label {
   margin-top: 0.18rem;
 }
 
 .tdee-tile .deficit-stat-label strong {
   color: var(--ink);
   font-weight: 650;
+}
+
+.tdee-tile .big .tdee-hero-range {
+  font-size: 0.85rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: -0.02em;
 }
 
 .tdee-breakdown {
