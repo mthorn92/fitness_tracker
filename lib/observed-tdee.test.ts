@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sampleData from "../data/fitness.json";
-import type { FitnessSnapshot } from "./types";
+import type { DayLog, FitnessSnapshot } from "./types";
 import {
   buildObservedTdeeModel,
   formatTdeeRange,
@@ -79,15 +79,18 @@ test("formatters round for display", () => {
 test("seed snapshot still exposes WHOOP daily points on the chart window", () => {
   const days = Object.entries(sampleData.days)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, log]) => ({
-      date,
-      kcal: log.foods?.reduce((sum, food) => sum + food.kcal, 0) ?? null,
-      weight_kg: log.weight_kg ?? null,
-      whoop_burn_kcal: log.whoop_burn_kcal ?? null,
-      cycle_closed: log.cycle_closed ?? null,
-      complete: log.complete ?? false,
-      exercise_kcal: exerciseKcalForSnapshot(sampleData as FitnessSnapshot, date),
-    }));
+    .map(([date, log]) => {
+      const day = log as DayLog;
+      return {
+        date,
+        kcal: day.foods?.reduce((sum, food) => sum + food.kcal, 0) ?? null,
+        weight_kg: day.weight_kg ?? null,
+        whoop_burn_kcal: day.whoop_burn_kcal ?? null,
+        cycle_closed: day.cycle_closed ?? null,
+        complete: day.complete ?? false,
+        exercise_kcal: exerciseKcalForSnapshot(sampleData as FitnessSnapshot, date),
+      };
+    });
 
   const model = buildObservedTdeeModel({
     days,

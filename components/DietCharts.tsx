@@ -1364,10 +1364,10 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
   const barTotal = latest?.tdeeRounded ?? 0;
   const baseKcal = latest?.baseKcal ?? 0;
   const workoutKcal = latest?.workoutKcal ?? 0;
-  const basePct = barTotal > 0 ? clampPercent((baseKcal / barTotal) * 100) : 0;
+  const basePct = barTotal > 0 ? clampPercent(baseKcal, barTotal) : 0;
   const whoopTickPct =
     latest?.whoopAvg != null && barTotal > 0
-      ? clampPercent((Math.round(latest.whoopAvg / 10) * 10 / barTotal) * 100)
+      ? clampPercent(Math.round(latest.whoopAvg / 10) * 10, barTotal)
       : null;
   const eatenRounded = latest ? Math.round(latest.eatenAvg / 10) * 10 : null;
   const lossDisplay =
