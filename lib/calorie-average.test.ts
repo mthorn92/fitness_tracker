@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calendarIsoDate, rollingCalorieAverage } from "./calorie-average";
+import { calendarIsoDate, rollingCalorieAverage, rollingNutrientMeans } from "./calorie-average";
 
 const target = 2000;
 
@@ -123,4 +123,26 @@ test("the window follows Melbourne midnight, not UTC midnight", () => {
   const late = rollingCalorieAverage(days, after, target);
   assert.equal(late?.days, 7);
   assert.equal(late?.averageKcal, 1400);
+});
+
+test("nutrient means use the same 7, 14 and 21 day windows and skip days with no food", () => {
+  const days = [
+    { date: "2026-11-14", kcal: 2100, protein_g: 100, carbs_g: 150, fat_g: 70, water_l: 2 },
+    { date: "2026-11-20", kcal: null, protein_g: 0, carbs_g: 0, fat_g: 0, water_l: 3 },
+    { date: "2026-11-21", kcal: 2300, protein_g: 180.2, carbs_g: 160.4, fat_g: 80, water_l: 1.5 },
+    { date: "2026-12-04", kcal: 2000, protein_g: 170, carbs_g: 140, fat_g: 60.5, water_l: 2.25 },
+    { date: "2026-12-05", kcal: 2538, protein_g: 200, carbs_g: 200, fat_g: 90, water_l: 1 },
+  ];
+
+  const week = rollingNutrientMeans(days, "2026-12-05", 7);
+  const fortnight = rollingNutrientMeans(days, "2026-12-05", 14);
+  const three = rollingNutrientMeans(days, "2026-12-05", 21);
+
+  assert.equal(week.kcal, 2000);
+  assert.equal(week.proteinG, 170);
+  assert.equal(week.waterL, 2.25);
+  assert.equal(fortnight.kcal, Math.round((2300 + 2000) / 2));
+  assert.equal(three.kcal, Math.round((2100 + 2300 + 2000) / 3));
+  assert.equal(rollingNutrientMeans(days, "2026-11-21", 1).kcal, null);
+  assert.equal(rollingCalorieAverage(days, "2026-12-05", target, 21)?.averageKcal, three.kcal);
 });

@@ -5,6 +5,7 @@ import {
   formatWeightDelta,
   kgToGoal,
   latestWeighIn,
+  rollingWeightDelta,
   weightWindowDelta,
   type WeighIn,
 } from "./weight-delta";
@@ -97,6 +98,22 @@ test("the chip shows a sign, an arrow, and one decimal", () => {
   assert.deepEqual(formatWeightDelta(0.44), { text: "↑ +0.4 kg", direction: "up" });
   assert.deepEqual(formatWeightDelta(0.04), { text: "0.0 kg", direction: "flat" });
   assert.deepEqual(formatWeightDelta(null), { text: "—", direction: "none" });
+});
+
+test("a partial earlier window stays on the rolling mean with no weigh-in fallback", () => {
+  const points: WeighIn[] = [
+    { date: "2026-10-22", kg: 104 },
+    { date: "2026-10-25", kg: 103 },
+    { date: "2026-11-09", kg: 100 },
+    { date: "2026-11-15", kg: 99 },
+  ];
+  const gated = weightWindowDelta(points, "2026-11-15", 21);
+  assert.notEqual(gated.method, "rolling");
+
+  const rolling = rollingWeightDelta(points, "2026-11-15", 21);
+  assert.equal(rolling.method, "rolling");
+  assert.equal(rolling.deltaKg, 99.5 - 103.5);
+  assert.equal(rollingWeightDelta([{ date: "2026-11-15", kg: 99 }], "2026-11-15", 21).deltaKg, null);
 });
 
 test("goal copy uses the latest weight", () => {

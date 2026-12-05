@@ -356,7 +356,7 @@ export function Dashboard({
         onOpenTomorrow={data.tomorrow ? () => openDate(data.tomorrow!.date) : undefined}
       />
       <WeightChartTile canvasRef={charts.weight} model={model} />
-      <CaloriesChartTile canvasRef={charts.calories} data={data} model={model} />
+      <CaloriesChartTile canvasRef={charts.calories} model={model} />
       <DeficitChartTile canvasRef={charts.deficit} data={data} model={model} />
       <ProteinChartTile
         proteinRef={charts.protein}

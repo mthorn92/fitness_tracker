@@ -80,6 +80,78 @@ function valuesBetween(
   return values;
 }
 
+export type LoggedNutrientDay = {
+  date: string;
+  /** Null means nothing was logged and the day is skipped. Zero still counts. */
+  kcal: number | null;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  water_l: number;
+};
+
+export type NutrientMeans = {
+  /** Nearest kcal, matching rollingCalorieAverage. Null when no food day is in the window. */
+  kcal: number | null;
+  proteinG: number | null;
+  carbsG: number | null;
+  fatG: number | null;
+  waterL: number | null;
+};
+
+const EMPTY_NUTRIENTS: NutrientMeans = {
+  kcal: null,
+  proteinG: null,
+  carbsG: null,
+  fatG: null,
+  waterL: null,
+};
+
+/**
+ * Mean calories, macros and water for the calendar window ending yesterday.
+ * Same inclusion rule as rollingCalorieAverage: today is excluded, and a day
+ * with no food is skipped rather than counted as zero.
+ */
+export function rollingNutrientMeans(
+  days: readonly LoggedNutrientDay[],
+  today: string,
+  windowDays: number,
+): NutrientMeans {
+  if (windowDays < 1) return EMPTY_NUTRIENTS;
+  const start = shiftIsoDate(today, -windowDays);
+  const end = shiftIsoDate(today, -1);
+  if (end < start) return EMPTY_NUTRIENTS;
+  const byDate = new Map<string, LoggedNutrientDay>();
+  for (const day of days) {
+    if (typeof day.kcal !== "number" || !Number.isFinite(day.kcal)) continue;
+    byDate.set(day.date, day);
+  }
+  let kcal = 0;
+  let protein = 0;
+  let carbs = 0;
+  let fat = 0;
+  let water = 0;
+  let count = 0;
+  for (let date = start; date <= end; date = shiftIsoDate(date, 1)) {
+    const day = byDate.get(date);
+    if (!day || day.kcal == null || !Number.isFinite(day.kcal)) continue;
+    kcal += day.kcal;
+    protein += Number.isFinite(day.protein_g) ? day.protein_g : 0;
+    carbs += Number.isFinite(day.carbs_g) ? day.carbs_g : 0;
+    fat += Number.isFinite(day.fat_g) ? day.fat_g : 0;
+    water += Number.isFinite(day.water_l) ? day.water_l : 0;
+    count += 1;
+  }
+  if (count === 0) return EMPTY_NUTRIENTS;
+  return {
+    kcal: Math.round(kcal / count),
+    proteinG: protein / count,
+    carbsG: carbs / count,
+    fatG: fat / count,
+    waterL: water / count,
+  };
+}
+
 /**
  * Mean food calories for the calendar window ending yesterday.
  * Today is never included, even when food is already logged.
