@@ -69,6 +69,19 @@ test("maintenance TDEE uses 21-day eaten mean and OLS weight slope", () => {
   assert.equal(model.latest.baseKcal + model.latest.workoutKcal, model.latest.tdeeRounded);
   assert.equal(model.points.length, TDEE_WINDOW_DAYS);
   assert.ok(model.points.some((point) => point.maintenance != null));
+  assert.ok(
+    model.points.some(
+      (point) => point.maintenance != null && point.maintenanceSe != null && point.maintenanceSe > 0,
+    ),
+  );
+  const latest = model.latest!;
+  const lastPoint = model.points.at(-1)!;
+  assert.ok(lastPoint.maintenanceSe != null && lastPoint.maintenance != null);
+  assert.ok(Math.abs(latest.tdeeSdLow - (latest.tdee - lastPoint.maintenanceSe)) < 1e-6);
+  assert.ok(Math.abs(latest.tdeeSdHigh - (latest.tdee + lastPoint.maintenanceSe)) < 1e-6);
+  assert.ok(latest.tdeeSdLow > latest.tdeeLow);
+  assert.ok(latest.tdeeSdHigh < latest.tdeeHigh);
+  assert.match(formatTdeeRange(latest.tdeeSdLow, latest.tdeeSdHigh), /^\d[\d,]*–\d[\d,]*$/);
 });
 
 test("formatters round for display", () => {

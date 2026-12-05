@@ -370,6 +370,10 @@ body {
   background: var(--burn);
 }
 
+.deficit-swatch[data-series="tdee"] {
+  background: var(--tdee);
+}
+
 .deficit-stat .big {
   margin: 0.15rem 0 0;
   font-size: clamp(1.25rem, 16cqi, 1.6rem);
@@ -1504,66 +1508,25 @@ body {
   min-height: 200px;
 }
 
-.tdee-tile .tdee-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.25rem;
+.tdee-tile .deficit-stat > .note {
+  margin-top: 0.18rem;
 }
 
-.tdee-tile .tdee-heading h2 {
-  margin: 0;
+.tdee-tile .deficit-stat > .big + .deficit-stat-label,
+.tdee-tile .deficit-stat > .deficit-stat-label + .deficit-stat-label {
+  margin-top: 0.18rem;
 }
 
-.tdee-tile .tdee-heading .tile-meta {
-  font-size: 0.72rem;
-  color: var(--muted);
-  font-weight: 500;
-}
-
-.tdee-align {
-  padding-left: var(--plot-inset, 0px);
-}
-
-.tdee-eyebrow {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.tdee-hero {
-  margin: 0.1rem 0 0;
+.tdee-tile .deficit-stat-label strong {
   color: var(--ink);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.04em;
-  line-height: 1.05;
+  font-weight: 650;
 }
 
-.tdee-hero-value {
-  font-size: clamp(1.55rem, 4.5vw, 1.85rem);
-  font-weight: 750;
-}
-
-.tdee-hero-range {
+.tdee-tile .big .tdee-hero-range {
   font-size: 0.85rem;
   font-weight: 550;
   color: var(--muted);
   letter-spacing: -0.02em;
-}
-
-.tdee-summary {
-  margin: 0.18rem 0 0;
-  color: var(--ink);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.35;
-}
-
-.tdee-summary strong {
-  font-weight: 700;
 }
 
 .tdee-breakdown {
@@ -1610,28 +1573,14 @@ body {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--card) 70%, transparent);
 }
 
-.tdee-bar-whoop-label {
-  margin: 0.2rem 0 0;
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+.tdee-breakdown .deficit-stat-label {
+  margin-top: 0.2rem;
 }
 
 .tdee-bar-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 0.85rem;
-  margin: 0.25rem 0 0;
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-}
-
-.tdee-bar-legend strong {
-  color: var(--ink);
-  font-weight: 650;
 }
 
 .chart-wrap.chart-wrap-tdee {
@@ -1644,51 +1593,6 @@ body {
     height: 225px;
     min-height: 225px;
   }
-}
-
-.tdee-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 0.75rem;
-  margin: 0.35rem 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.2;
-}
-
-.tdee-legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.tdee-swatch {
-  flex: none;
-  width: 0.7rem;
-  height: 0.45rem;
-  border-radius: 2px;
-}
-
-.tdee-swatch.is-tdee {
-  background: var(--tdee);
-}
-
-.tdee-swatch.is-whoop {
-  background: var(--tdee-whoop);
-}
-
-.tdee-swatch.is-eaten {
-  background: var(--avg);
-}
-
-.tdee-swatch.is-daily {
-  width: 0.55rem;
-  height: 0.55rem;
-  border: 1.5px solid color-mix(in srgb, var(--tdee-whoop) 55%, transparent);
-  border-radius: 99px;
-  background: var(--card);
 }
 
 .dashboard[data-tab="exercise"] .ex-tile-head + .ex-meta {

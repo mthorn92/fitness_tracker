@@ -30,6 +30,8 @@ export type ObservedTdeePoint = {
   label: string;
   /** Rolling 21-day maintenance TDEE (OLS weight trend). */
   maintenance: number | null;
+  /** ±1σ band half-width from the window regression (SE of maintenance TDEE). */
+  maintenanceSe: number | null;
   eatenAvg: number | null;
   whoopAvg: number | null;
   /** whoop_burn_kcal on D when that cycle is closed. */
@@ -40,8 +42,12 @@ export type ObservedTdeeLatest = {
   date: string;
   /** Raw maintenance TDEE before display rounding. */
   tdee: number;
+  /** Two-sided 95% interval from the weight-slope regression. */
   tdeeLow: number;
   tdeeHigh: number;
+  /** ±1σ maintenance range (matches the chart band and “likely” copy). */
+  tdeeSdLow: number;
+  tdeeSdHigh: number;
   /** Display TDEE rounded to nearest 10 (break-even hero). */
   tdeeRounded: number;
   eatenAvg: number;
@@ -195,6 +201,10 @@ export type WindowMetrics = {
   tdee: number | null;
   tdeeLow: number | null;
   tdeeHigh: number | null;
+  /** Standard error of the maintenance TDEE estimate from the weight slope SE. */
+  tdeeSe: number | null;
+  tdeeSdLow: number | null;
+  tdeeSdHigh: number | null;
   eatenAvg: number | null;
   lossKgPerWeek: number | null;
   whoopAvg: number | null;
@@ -223,6 +233,9 @@ export function metricsForWindow(input: {
       tdee: null,
       tdeeLow: null,
       tdeeHigh: null,
+      tdeeSe: null,
+      tdeeSdLow: null,
+      tdeeSdHigh: null,
       eatenAvg,
       lossKgPerWeek: null,
       whoopAvg,
@@ -237,8 +250,22 @@ export function metricsForWindow(input: {
   const slopeHigh = slope + t * slopeSe;
   const tdeeLow = tdeeFromSlope(eatenAvg, slopeHigh);
   const tdeeHigh = tdeeFromSlope(eatenAvg, slopeLow);
+  const tdeeSe = slopeSe * KCAL_PER_KG;
+  const tdeeSdLow = tdee - tdeeSe;
+  const tdeeSdHigh = tdee + tdeeSe;
   const lossKgPerWeek = Math.max(0, -slope * 7);
-  return { tdee, tdeeLow, tdeeHigh, eatenAvg, lossKgPerWeek, whoopAvg, workoutKcal };
+  return {
+    tdee,
+    tdeeLow,
+    tdeeHigh,
+    tdeeSe,
+    tdeeSdLow,
+    tdeeSdHigh,
+    eatenAvg,
+    lossKgPerWeek,
+    whoopAvg,
+    workoutKcal,
+  };
 }
 
 function hasPlot(point: ObservedTdeePoint): boolean {
@@ -328,6 +355,7 @@ export function buildObservedTdeeModel(input: {
       date,
       label: dayMonthLabel(date),
       maintenance: metrics?.tdee ?? null,
+      maintenanceSe: metrics?.tdeeSe ?? null,
       eatenAvg: metrics?.eatenAvg ?? null,
       whoopAvg: metrics?.whoopAvg ?? null,
       whoopDaily: whoopOn.get(date) ?? null,
@@ -359,6 +387,8 @@ export function buildObservedTdeeModel(input: {
       metrics.tdee != null &&
       metrics.tdeeLow != null &&
       metrics.tdeeHigh != null &&
+      metrics.tdeeSdLow != null &&
+      metrics.tdeeSdHigh != null &&
       metrics.eatenAvg != null &&
       metrics.lossKgPerWeek != null &&
       metrics.workoutKcal != null
@@ -371,6 +401,8 @@ export function buildObservedTdeeModel(input: {
         tdee: metrics.tdee,
         tdeeLow: metrics.tdeeLow,
         tdeeHigh: metrics.tdeeHigh,
+        tdeeSdLow: metrics.tdeeSdLow,
+        tdeeSdHigh: metrics.tdeeSdHigh,
         tdeeRounded,
         eatenAvg: metrics.eatenAvg,
         lossKgPerWeek: metrics.lossKgPerWeek,
@@ -384,7 +416,7 @@ export function buildObservedTdeeModel(input: {
   return { latest, points: visible, budgetKcal };
 }
 
-/** "2,576–2,969" using display rounding to tens. */
+/** "2,576–2,969" for a maintenance range using display rounding to tens. */
 export function formatTdeeRange(low: number, high: number): string {
   return `${formatNumber(round10(low))}–${formatNumber(round10(high))}`;
 }

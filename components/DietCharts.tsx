@@ -1097,15 +1097,35 @@ function linePointRadius(series: Array<number | null>): number {
   return series.filter((value) => value != null).length < 2 ? 3.5 : 0;
 }
 
-function syncTdeePlotInset(chart: Chart) {
-  const plotLeft = chart.chartArea?.left || chart.scales.y?.right || 0;
-  if (!Number.isFinite(plotLeft) || plotLeft <= 0) return;
-  const next = Math.round(plotLeft);
-  const tile = chart.canvas.closest(".tdee-tile");
-  if (!(tile instanceof HTMLElement)) return;
-  if (tile.dataset.plotInset === String(next)) return;
-  tile.style.setProperty("--plot-inset", `${next}px`);
-  tile.dataset.plotInset = String(next);
+const TDEE_CHART_Y_MIN = 1800;
+const TDEE_CHART_Y_MAX = 3200;
+const MAINTENANCE_BAND_LABEL_PREFIX = "__maintenanceBand";
+
+function clipTdeeChartY(value: number): number {
+  return Math.min(TDEE_CHART_Y_MAX, Math.max(TDEE_CHART_Y_MIN, value));
+}
+
+function isHiddenTdeeSeries(label: string): boolean {
+  return label.includes("Budget") || label.startsWith(MAINTENANCE_BAND_LABEL_PREFIX);
+}
+
+function maintenanceBandBounds(
+  points: Array<{ maintenance: number | null; maintenanceSe: number | null }>,
+): { lower: Array<number | null>; upper: Array<number | null> } {
+  const lower: Array<number | null> = [];
+  const upper: Array<number | null> = [];
+  for (const point of points) {
+    const center = point.maintenance;
+    const se = point.maintenanceSe;
+    if (center == null || se == null) {
+      lower.push(null);
+      upper.push(null);
+      continue;
+    }
+    lower.push(clipTdeeChartY(center - se));
+    upper.push(clipTdeeChartY(center + se));
+  }
+  return { lower, upper };
 }
 
 function tdeeBudgetLabelPlugin(budget: number, label: string, color: string, card: string): Plugin {
@@ -1115,7 +1135,6 @@ function tdeeBudgetLabelPlugin(budget: number, label: string, color: string, car
       const scale = chart.scales.y;
       const area = chart.chartArea;
       if (!scale || !area) return;
-      syncTdeePlotInset(chart);
       const y = scale.getPixelForValue(budget);
       if (!Number.isFinite(y) || y < area.top || y > area.bottom) return;
       const { ctx } = chart;
@@ -1136,7 +1155,6 @@ function tdeeBudgetLabelPlugin(budget: number, label: string, color: string, car
 }
 
 export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; today: string }) {
-  const tileRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const days = useMemo(
     () =>
@@ -1165,18 +1183,17 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || typeof window === "undefined") return;
-    if (observed.points.length === 0) {
-      tileRef.current?.style.setProperty("--plot-inset", "0px");
-      return;
-    }
+    if (observed.points.length === 0) return;
     let release: (() => void) | undefined;
     let disposed = false;
     const labels = observed.points.map((point) => point.label);
     const dates = observed.points.map((point) => point.date);
     const maintenance = observed.points.map((point) => chartPoint(point.maintenance));
+    const bandBounds = maintenanceBandBounds(observed.points);
+    const bandLower = bandBounds.lower.map((value) => chartPoint(value));
+    const bandUpper = bandBounds.upper.map((value) => chartPoint(value));
     const eatenAvg = observed.points.map((point) => chartPoint(point.eatenAvg));
     const whoopAvg = observed.points.map((point) => chartPoint(point.whoopAvg));
-    const whoopDaily = observed.points.map((point) => chartPoint(point.whoopDaily));
     const budget = observed.budgetKcal;
     const budgetLabel = formatNumber(Math.round(budget));
 
@@ -1201,6 +1218,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         PointElement,
         Tooltip,
       );
+      const ink = cssVar("--ink", "#1c1b19");
       const tdee = cssVar("--tdee", "#1b6b45");
       const whoop = cssVar("--tdee-whoop", "#5c6e8a");
       const avg = cssVar("--avg", "#6b3fa0");
@@ -1211,12 +1229,43 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
       Chart.defaults.font.size = 11;
       Chart.defaults.color = muted;
-      const hover = chartHoverTooltip("kcal", null, (label) => label.includes("Budget"));
+      const hover = chartHoverTooltip("kcal", null, isHiddenTdeeSeries);
+      const bandStroke = hexAlpha(tdee, 0.38);
+      const bandFill = hexAlpha(tdee, 0.11);
       const config: ChartConfiguration = {
         type: "line",
         data: {
           labels,
           datasets: [
+            {
+              type: "line",
+              label: `${MAINTENANCE_BAND_LABEL_PREFIX}Lower`,
+              data: bandLower,
+              borderColor: bandStroke,
+              borderDash: [3, 3],
+              borderWidth: 1,
+              pointRadius: 0,
+              pointHoverRadius: 0,
+              tension: 0.25,
+              spanGaps: false,
+              fill: false,
+              order: 5,
+            },
+            {
+              type: "line",
+              label: `${MAINTENANCE_BAND_LABEL_PREFIX}Upper`,
+              data: bandUpper,
+              borderColor: bandStroke,
+              borderDash: [3, 3],
+              borderWidth: 1,
+              pointRadius: 0,
+              pointHoverRadius: 0,
+              tension: 0.25,
+              spanGaps: false,
+              fill: "-1",
+              backgroundColor: bandFill,
+              order: 5,
+            },
             {
               type: "line",
               label: "Maintenance",
@@ -1261,20 +1310,6 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
             },
             {
               type: "line",
-              label: "WHOOP daily",
-              data: whoopDaily,
-              borderColor: hexAlpha(whoop, 0.45),
-              backgroundColor: card,
-              pointRadius: 3.5,
-              pointHoverRadius: 5,
-              pointBackgroundColor: card,
-              pointBorderColor: hexAlpha(whoop, 0.55),
-              pointBorderWidth: 1.5,
-              showLine: false,
-              order: 1,
-            },
-            {
-              type: "line",
               label: "Budget",
               data: labels.map(() => budget),
               borderColor: hexAlpha(muted, 0.75),
@@ -1293,7 +1328,22 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           layout: { padding: { top: 8, right: 4, bottom: 14, left: 0 } },
           interaction: { mode: "index", intersect: false },
           plugins: {
-            legend: { display: false },
+            legend: {
+              display: true,
+              position: "bottom",
+              labels: {
+                color: ink,
+                usePointStyle: true,
+                pointStyle: "circle",
+                boxWidth: 7,
+                boxHeight: 7,
+                padding: 16,
+                font: { size: 12 },
+                filter(item) {
+                  return !isHiddenTdeeSeries(item.text);
+                },
+              },
+            },
             tooltip: {
               ...hover,
               callbacks: {
@@ -1313,8 +1363,8 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
               border: { display: false },
             },
             y: {
-              min: 1800,
-              max: 3200,
+              min: TDEE_CHART_Y_MIN,
+              max: TDEE_CHART_Y_MAX,
               grid: { color: line, drawTicks: false },
               ticks: { color: muted, callback: (value) => formatKTick(value) },
               border: { display: false },
@@ -1344,7 +1394,6 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           if (!force && sameSize) return false;
           (chart as Chart & { currentDevicePixelRatio?: number }).currentDevicePixelRatio = 0;
           chart.resize(width, height);
-          syncTdeePlotInset(chart);
           return false;
         };
         paint(true);
@@ -1383,78 +1432,63 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
     latest != null ? (Math.round(latest.lossKgPerWeek * 10) / 10).toFixed(1) : null;
 
   return (
-    <section ref={tileRef} className="card chart-tile tdee-tile" data-tab-group="diet" data-tile="tdee">
-      <div className="tile-heading tdee-heading">
+    <section className="card chart-tile tdee-tile" data-tab-group="diet" data-tile="tdee">
+      <div className="tile-heading">
         <h2>Energy burn</h2>
         <span className="tile-meta">Last {TDEE_WINDOW_DAYS} days</span>
       </div>
-      <div className="tdee-align">
-        <p className="tdee-eyebrow">Maintenance</p>
-        <p className="tdee-hero">
-          <span className="tdee-hero-value">
-            {latest ? `${formatNumber(latest.tdeeRounded)} kcal/day` : "—"}
-          </span>
-          {latest ? (
-            <span className="tdee-hero-range">
-              {" "}
-              (likely {formatTdeeRange(latest.tdeeLow, latest.tdeeHigh)})
-            </span>
-          ) : null}
-        </p>
-        <p className="tdee-summary">
-          {latest && eatenRounded != null && lossDisplay != null ? (
-            <>
-              You average {formatNumber(eatenRounded)}, losing about {lossDisplay} kg a week
-            </>
-          ) : (
-            "Your average intake and weight trend appear once enough data is in."
-          )}
-        </p>
-        {latest ? (
-          <div className="tdee-breakdown">
-            <div className="tdee-bar" aria-hidden="true">
-              <div className="tdee-bar-base" style={{ width: `${basePct}%` }} />
-              <div className="tdee-bar-workout" style={{ width: `${100 - basePct}%` }} />
-              {whoopTickPct != null ? (
-                <span className="tdee-bar-whoop" style={{ left: `${whoopTickPct}%` }}>
-                  <span className="tdee-bar-tick" />
-                </span>
-              ) : null}
-            </div>
-            {latest.whoopAvg != null ? (
-              <p className="tdee-summary">
-                WHOOP {formatNumber(Math.round(latest.whoopAvg / 10) * 10)} · Base{" "}
-                {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
-              </p>
-            ) : (
-              <p className="tdee-summary">
-                Base {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
-              </p>
-            )}
+      <div className="deficit-stats-wrap">
+        <div className="deficit-stat">
+          <div className="deficit-stat-label">
+            <span className="deficit-swatch" data-series="tdee" aria-hidden="true" />
+            Maintenance
           </div>
-        ) : null}
+          <div className="big">
+            {latest ? `${formatNumber(latest.tdeeRounded)} kcal/day` : "—"}
+            {latest ? (
+              <span className="tdee-hero-range">
+                {" "}
+                (likely {formatTdeeRange(latest.tdeeSdLow, latest.tdeeSdHigh)})
+              </span>
+            ) : null}
+          </div>
+          <p className="deficit-stat-label">
+            {latest && eatenRounded != null && lossDisplay != null ? (
+              <>
+                You average {formatNumber(eatenRounded)}, losing about {lossDisplay} kg a week
+              </>
+            ) : (
+              "Your average intake and weight trend appear once enough data is in."
+            )}
+          </p>
+          {latest ? (
+            <div className="tdee-breakdown">
+              <div className="tdee-bar" aria-hidden="true">
+                <div className="tdee-bar-base" style={{ width: `${basePct}%` }} />
+                <div className="tdee-bar-workout" style={{ width: `${100 - basePct}%` }} />
+                {whoopTickPct != null ? (
+                  <span className="tdee-bar-whoop" style={{ left: `${whoopTickPct}%` }}>
+                    <span className="tdee-bar-tick" />
+                  </span>
+                ) : null}
+              </div>
+              {latest.whoopAvg != null ? (
+                <p className="deficit-stat-label">
+                  WHOOP {formatNumber(Math.round(latest.whoopAvg / 10) * 10)} · Base{" "}
+                  {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
+                </p>
+              ) : (
+                <p className="deficit-stat-label">
+                  Base {formatNumber(baseKcal)} · Workouts {formatNumber(workoutKcal)}
+                </p>
+              )}
+            </div>
+          ) : null}
+        </div>
       </div>
       <div className="chart-wrap chart-wrap-tdee">
         <canvas ref={canvasRef} aria-label="Energy burn chart" />
       </div>
-      <ul className="tdee-legend tdee-align" aria-label="Energy burn legend">
-        <li>
-          <span className="tdee-swatch is-tdee" aria-hidden="true" />
-          Maintenance
-        </li>
-        <li>
-          <span className="tdee-swatch is-whoop" aria-hidden="true" />
-          WHOOP avg
-        </li>
-        <li>
-          <span className="tdee-swatch is-eaten" aria-hidden="true" />
-          Eaten avg
-        </li>
-        <li>
-          <span className="tdee-swatch is-daily" aria-hidden="true" />
-          WHOOP daily
-        </li>
-      </ul>
     </section>
   );
 }
