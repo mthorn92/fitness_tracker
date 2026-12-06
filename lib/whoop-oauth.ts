@@ -1,6 +1,21 @@
 import { timingSafeEqual } from "node:crypto";
+import { requestOrigin } from "@/lib/strava-oauth";
 
 const STATE_COOKIE = "whoop_oauth_state";
+
+export const WHOOP_PUBLIC_REDIRECT_URI = "https://training-log.apps.grok.bot/api/whoop/callback";
+
+/** Redirect URI registered with WHOOP; stable behind the app gate and overridable locally. */
+export function whoopRedirectUri(request: Request): string {
+  const override = process.env.WHOOP_REDIRECT_URI?.trim();
+  if (override) return override;
+  const origin = requestOrigin(request);
+  const host = new URL(origin).hostname;
+  if (host === "localhost" || host === "127.0.0.1") {
+    return whoopCallbackUrl(origin);
+  }
+  return WHOOP_PUBLIC_REDIRECT_URI;
+}
 
 export const WHOOP_AUTHORIZE_URL = "https://api.prod.whoop.com/oauth/oauth2/auth";
 export const WHOOP_TOKEN_URL = "https://api.prod.whoop.com/oauth/oauth2/token";

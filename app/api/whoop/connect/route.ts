@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { json, requireLogAccess } from "@/lib/auth";
 import { requestOrigin } from "@/lib/strava-oauth";
-import { whoopAuthorizeUrl, whoopCallbackUrl, whoopConfigured, whoopClientId, whoopStateCookie } from "@/lib/whoop-oauth";
+import { whoopAuthorizeUrl, whoopConfigured, whoopClientId, whoopRedirectUri, whoopStateCookie } from "@/lib/whoop-oauth";
 
 /**
  * Starts the one-time WHOOP consent screen.
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const secure = origin.startsWith("https://");
   const destination = whoopAuthorizeUrl({
     clientId: whoopClientId(),
-    redirectUri: whoopCallbackUrl(origin),
+    redirectUri: whoopRedirectUri(request),
     state,
   });
   if (destination.includes("client_secret")) return json({ error: "invalid_authorize_url" }, 500);
