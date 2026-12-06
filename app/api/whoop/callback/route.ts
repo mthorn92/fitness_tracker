@@ -1,7 +1,13 @@
 import { json, requireLogAccess } from "@/lib/auth";
 import { htmlPage, requestOrigin } from "@/lib/strava-oauth";
 import { exchangeWhoopCode } from "@/lib/whoop";
-import { clearWhoopStateCookie, readWhoopStateCookie, whoopConfigured, whoopStatesMatch } from "@/lib/whoop-oauth";
+import {
+  clearWhoopStateCookie,
+  readWhoopStateCookie,
+  whoopConfigured,
+  whoopRedirectUri,
+  whoopStatesMatch,
+} from "@/lib/whoop-oauth";
 
 /**
  * WHOOP sends the browser back here with a one-time code.
@@ -41,7 +47,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const result = await exchangeWhoopCode(code, new URL("/api/whoop/callback", origin).toString());
+  const result = await exchangeWhoopCode(code, whoopRedirectUri(request));
   if (result !== "saved") {
     const message =
       result === "unconfigured"
