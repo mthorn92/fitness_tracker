@@ -8,7 +8,7 @@ export async function GET(request: Request) {
     openapi: "3.1.0",
     info: {
       title: "Training log",
-        version: "1.5.0",
+        version: "1.6.0",
       description:
         "Personal food, water, weight, exercise, WHOOP and saved-meal log. The Grok Bot writes here; the website only displays it. Always send a stable id so a correction updates the same row. Saved meals upsert by name. Optional flat day fields whoop_burn_kcal, cycle_closed, strain, recovery_pct are additive aliases. Strength and run sessions are a separate additive API at /api/sessions and do not change /api/log or the food budget.",
     },
@@ -662,6 +662,40 @@ export async function GET(request: Request) {
           summary: "Finish the one-time Strava connection",
           description:
             "Strava redirects here with a code. The server exchanges it and stores the refresh token. The response never includes the code or the token.",
+        },
+      },
+      "/api/whoop/connect": {
+        get: {
+          summary: "Start a one-time WHOOP connection",
+          description:
+            "Same auth as /api/log. Redirects a signed-in browser to WHOOP. Requires WHOOP_CLIENT_ID and WHOOP_CLIENT_SECRET. Returns 503 { error: \"WHOOP not configured\" } when those are missing. Does not return tokens.",
+        },
+      },
+      "/api/whoop/callback": {
+        get: {
+          summary: "Finish the one-time WHOOP connection",
+          description:
+            "WHOOP redirects here with a code. The server exchanges it and stores the rotated refresh token, then redirects to /?whoop=connected. The response never includes the code or the token.",
+        },
+      },
+      "/api/whoop/status": {
+        get: {
+          summary: "WHOOP connection status",
+          description:
+            "Same auth as /api/log. Returns configured, connected, needs_reauth, scope, last_sync_at and token_expires_at. No tokens or secrets. 503 when WHOOP is not configured.",
+        },
+      },
+      "/api/whoop/daily": {
+        get: {
+          summary: "WHOOP days for a date or range",
+          description:
+            "Same auth as /api/log. Query date=YYYY-MM-DD, or from and to (at most 31 days). Syncs that range from WHOOP, refreshing the access token when it expires within 5 minutes, then returns stored rows. refresh=0 skips the sync. If WHOOP fails, stored rows are still returned and sync.ok is false. kcal is kilojoule / 4.184, rounded. cycle_closed is true when the cycle has an end and score_state is SCORED. date is the Australia/Melbourne waking date.",
+          parameters: [
+            { name: "date", in: "query", schema: { type: "string", example: "2026-12-06" } },
+            { name: "from", in: "query", schema: { type: "string" } },
+            { name: "to", in: "query", schema: { type: "string" } },
+            { name: "refresh", in: "query", schema: { type: "string", example: "0" } },
+          ],
         },
       },
     },
