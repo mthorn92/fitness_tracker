@@ -277,3 +277,5 @@ If WHOOP is down, daily still returns stored rows and `sync.ok` is false.
 - Wiring the Grok Bot’s connection to the published URL + token (test one meal first)
 - Editing the plan from the website (the plan file and `/api/sessions` are the log)
 - Hosted backups beyond what the Cursor database provides
+
+<!-- redeploy 2026-12-07: re-attach database binding -->
