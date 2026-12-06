@@ -6,7 +6,7 @@ The bot writes to a **database**. On your computer that is a local Postgres file
 
 Your existing sample log is imported once so daily calories, macros and water match the current tracker.
 
-There is still no live WHOOP connection. WHOOP rows from the sample file are imported so Recover has something to show. The dashboard also shows today's workout from the 8-week plan. Logging a session does not change the food budget.
+WHOOP rows live in the database. The Recover tab reads those stored rows. The server can refresh them from WHOOP (see below). The dashboard also shows today's workout from the 8-week plan. Logging a session does not change the food budget.
 
 ## Run it on your computer
 
@@ -58,6 +58,8 @@ The **website** stays Private (Cursor sign-in in the browser).
 | GET/POST | `/api/sessions` | Read or upsert a strength/run session (`session_YYYY-MM-DD_NN`). Same auth as `/api/log`. Does not change food, water, weight or the 2,000 kcal budget. |
 | GET/POST | `/api/run-scores` | Read or upsert scored runs by `strava_id`. Same auth as `/api/log`. The Runs tile displays posted values. It does not calculate the index. |
 | GET/POST | `/api/ride-scores` | Read or upsert NordicTrack ride rows. Same auth as `/api/log`. Upsert by `strava_id`, or by `date` + `start_time` when `strava_id` is omitted. |
+| GET | `/api/whoop/status` | WHOOP connection status. Same auth as `/api/log`. No tokens. |
+| GET | `/api/whoop/daily` | Sync and read WHOOP days. Same auth as `/api/log`. |
 | PATCH/DELETE | `/api/foods/:id` | Correct or remove one food |
 | POST | `/api/water` `/api/weights` `/api/exercises` | Single-item writes if you prefer |
 
@@ -206,9 +208,72 @@ The easy path, once the client id and secret are saved and the app has been publ
 
 A manual path, if you would rather paste `STRAVA_REFRESH_TOKEN` yourself, is written up in the pull request that added this tile.
 
+## WHOOP
+
+The server owns the WHOOP OAuth tokens. Set `WHOOP_CLIENT_ID` and `WHOOP_CLIENT_SECRET` in the app secrets (the same place as `LOG_API_TOKEN`). Do not put them in a file or in chat.
+
+1. Sign in to the dashboard.
+2. Open `https://training-log.apps.grok.bot/api/whoop/connect`.
+3. Approve WHOOP (scopes `offline`, `read:cycles`, `read:recovery`, `read:sleep`, `read:workout`, `read:profile`, `read:body_measurement`).
+4. You land back on the dashboard with `?whoop=connected`. The refresh token stays on the server.
+
+WHOOP rotates the refresh token on every refresh. The new token is saved in the same database transaction before it is used. If WHOOP rejects it with `invalid_grant`, `GET /api/whoop/status` reports `needs_reauth: true` and daily sync errors say `needs_reauth`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| GET | `/api/whoop/connect` | Browser redirect to WHOOP. 503 `{ "error": "WHOOP not configured" }` when the client id or secret is missing. |
+| GET | `/api/whoop/callback` | WHOOP redirects here. Stores the tokens and redirects to `/?whoop=connected`. |
+| GET | `/api/whoop/status` | Same auth as `/api/log`. `{ configured, connected, needs_reauth, scope, last_sync_at, token_expires_at }`. |
+| GET | `/api/whoop/daily?date=YYYY-MM-DD` | Same auth as `/api/log`. Syncs that Melbourne day, then returns stored rows. `from` and `to` cover at most 31 days. `refresh=0` skips the sync. |
+
+If WHOOP is down, daily still returns stored rows and `sync.ok` is false.
+
+```json
+{
+  "connected": true,
+  "sync": { "ok": true, "synced_at": "2026-12-06T00:00:00.000Z" },
+  "days": [{
+    "date": "2026-12-06",
+    "cycle_id": "1939583520",
+    "start": "2026-12-05T10:30:00.000Z",
+    "end": "2026-12-06T10:30:00.000Z",
+    "cycle_closed": true,
+    "kcal": 2890,
+    "strain": 12.4,
+    "avg_hr": 70,
+    "max_hr": 160,
+    "recovery_pct": 64,
+    "resting_hr": 55,
+    "hrv_ms": 48.2,
+    "spo2_pct": 96,
+    "skin_temp_c": 33.4,
+    "sleep": {
+      "asleep_hours": 7.1,
+      "in_bed_hours": 7.8,
+      "performance_pct": 85,
+      "efficiency_pct": 91,
+      "consistency_pct": 70,
+      "respiratory_rate": 15.2
+    },
+    "workouts": [{
+      "id": "workout-1",
+      "sport": "running",
+      "start": "2026-12-06T07:00:00.000Z",
+      "end": "2026-12-06T07:32:00.000Z",
+      "minutes": 32,
+      "strain": 8.1,
+      "kcal": 310,
+      "avg_hr": 140,
+      "max_hr": 165
+    }]
+  }]
+}
+```
+
+`kcal` is `kilojoule / 4.184`, rounded. `cycle_closed` is true when the cycle has an end and `score_state` is `SCORED`. `date` is the Australia/Melbourne waking date: the calendar date of the cycle start when that local time is before noon, otherwise the next date (an evening sleep onset belongs to the following morning). A workout's date is the Melbourne calendar date of its start. The server calls `https://api.prod.whoop.com/developer/v2/cycle`, `/developer/v2/recovery`, `/developer/v2/activity/sleep` and `/developer/v2/activity/workout`, following `nextToken`.
+
 ## Not included yet
 
 - Wiring the Grok Bot’s connection to the published URL + token (test one meal first)
 - Editing the plan from the website (the plan file and `/api/sessions` are the log)
-- Live WHOOP sync (keep credentials on the server; dedupe by WHOOP id)
 - Hosted backups beyond what the Cursor database provides
