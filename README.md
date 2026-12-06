@@ -278,4 +278,4 @@ If WHOOP is down, daily still returns stored rows and `sync.ok` is false.
 - Editing the plan from the website (the plan file and `/api/sessions` are the log)
 - Hosted backups beyond what the Cursor database provides
 
-<!-- redeploy 2026-12-07: re-attach database binding -->
+<!-- redeploy 2026-12-07b: re-attach production database binding -->
