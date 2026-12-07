@@ -230,7 +230,9 @@ export function DietTodayCard({
 
     void (async () => {
       try {
-        const response = await fetch(`/api/whoop/daily?date=${encodeURIComponent(selected)}`);
+        const response = await fetch(
+          `/api/whoop/daily?date=${encodeURIComponent(selected)}&refresh=0`,
+        );
         if (!response.ok || cancelled) return;
         const body: {
           connected?: boolean;
