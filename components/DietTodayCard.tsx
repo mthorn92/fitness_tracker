@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { rollingNutrientMeans, type NutrientMeans } from "@/lib/calorie-average";
 import { clampPercent, formatNumber, shiftIsoDate } from "@/lib/format";
 import { formatWeightDelta, latestWeighIn, rollingWeightDelta, type WeightDelta } from "@/lib/weight-delta";
@@ -31,6 +34,11 @@ function spanWeight(delta: WeightDelta): { text: string; tone: "down" | "up" | "
 
 function formatMean(value: number | null, digits: number): string {
   return value == null ? "—" : formatNumber(value, digits);
+}
+
+function whoopBurnLabel(kcal: number | null | undefined): string {
+  if (kcal == null || !Number.isFinite(kcal) || kcal <= 0) return "—";
+  return `${formatNumber(kcal, 0)} kcal`;
 }
 
 function phaseWeightSubtitle(
@@ -214,21 +222,53 @@ export function DietTodayCard({
       };
   const dayOf = phase && phaseDays > 0 ? phaseDays - phase.daysLeft + 1 : 0;
   const phaseProgressShare = phase ? phaseProgress(selected, phase.phase) : 0;
+  const [whoopBurnKcal, setWhoopBurnKcal] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setWhoopBurnKcal(null);
+
+    void (async () => {
+      try {
+        const response = await fetch(`/api/whoop/daily?date=${encodeURIComponent(selected)}`);
+        if (!response.ok || cancelled) return;
+        const body: {
+          connected?: boolean;
+          days?: Array<{ date: string; kcal: number | null }>;
+        } = await response.json();
+        if (cancelled || !body.connected) return;
+        const row = body.days?.find((day) => day.date === selected) ?? body.days?.[0];
+        const kcal = row?.kcal;
+        if (kcal != null && Number.isFinite(kcal) && kcal > 0) {
+          setWhoopBurnKcal(kcal);
+        }
+      } catch {
+        // Show dash on failure.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  const weightDown = weightSub.changeTone === "down";
 
   return (
     <section className="card daily-tile" data-tab-group="diet" data-tile="daily">
       <h2 className="daily-tile-title">{today.label}</h2>
       <div className="daily-stack">
-        <div className="daily-hero daily-hero-kcal">
-          <p className="daily-hero-val">
+        <div className="daily-hero-row">
+          <p className="daily-hero-val daily-hero-val-eaten">
             {kcalLabel} <span className="daily-hero-unit">kcal</span>
           </p>
-        </div>
-        <div className="daily-hero daily-hero-weight">
-          <p className="daily-hero-val">
+          <p className="daily-hero-val daily-hero-val-whoop">{whoopBurnLabel(whoopBurnKcal)}</p>
+          <p className={`daily-hero-val daily-hero-val-weight${weightDown ? " is-down" : ""}`}>
             {latest ? formatNumber(latest.kg, 1) : "—"}{" "}
             {latest ? <span className="daily-hero-unit">kg</span> : null}
           </p>
+          <p className="daily-hero-cap">consumed</p>
+          <p className="daily-hero-cap">burned so far</p>
           <p className="daily-hero-sub">
             {weightSub.change ? (
               <span className={weightSub.changeTone === "down" ? "is-down" : "is-up"}>{weightSub.change}</span>

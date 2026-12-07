@@ -633,7 +633,7 @@ body {
     column-gap: 16px;
   }
 
-  .dashboard[data-tab="diet"] .daily-hero,
+  .dashboard[data-tab="diet"] .daily-hero-row,
   .dashboard[data-tab="diet"] .daily-macros,
   .dashboard[data-tab="diet"] .daily-countdown {
     margin-top: 0;
@@ -779,19 +779,75 @@ body {
   align-items: start;
 }
 
-.daily-hero {
+.daily-hero-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 0.35rem;
+  row-gap: 0.3rem;
+  align-items: baseline;
   min-width: 0;
   margin-top: 0.5rem;
   padding-bottom: 0.75rem;
 }
 
+.daily-hero-row > .daily-hero-val:nth-child(1) {
+  justify-self: start;
+}
+
+.daily-hero-row > .daily-hero-val:nth-child(2) {
+  justify-self: center;
+  text-align: center;
+}
+
+.daily-hero-row > .daily-hero-val:nth-child(3) {
+  justify-self: end;
+  text-align: right;
+}
+
+.daily-hero-row > .daily-hero-cap:nth-child(4) {
+  justify-self: start;
+}
+
+.daily-hero-row > .daily-hero-cap:nth-child(5) {
+  justify-self: center;
+  text-align: center;
+}
+
+.daily-hero-row > .daily-hero-sub {
+  justify-self: end;
+  text-align: right;
+}
+
 .daily-hero-val {
   margin: 0;
   font-variant-numeric: tabular-nums;
-  font-size: 1.75rem;
+  font-size: 1.62rem;
   font-weight: 650;
   letter-spacing: -0.04em;
   line-height: 1.05;
+  white-space: nowrap;
+}
+
+.daily-hero-val-eaten {
+  color: var(--eaten);
+}
+
+.daily-hero-val-whoop {
+  color: var(--whoop);
+}
+
+.daily-hero-val-weight.is-down {
+  color: var(--weight);
+}
+
+.daily-hero-cap {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--muted);
   white-space: nowrap;
 }
 
@@ -800,6 +856,10 @@ body {
   font-weight: 520;
   letter-spacing: -0.02em;
   color: var(--muted);
+}
+
+.daily-hero-row .daily-hero-sub {
+  margin: 0;
 }
 
 .daily-hero-sub {
@@ -883,9 +943,19 @@ body {
 }
 
 .daily-span tbody tr:first-child th,
-.daily-span tbody tr:first-child td {
+.daily-span tbody tr:first-child td,
+.daily-span tbody tr:nth-child(2) th,
+.daily-span tbody tr:nth-child(2) td {
   color: var(--ink);
   font-weight: 650;
+}
+
+.daily-span tbody tr:nth-child(2) th[scope="row"] {
+  font-weight: 650;
+}
+
+.daily-span tbody tr:nth-child(n + 3) td {
+  font-weight: 560;
 }
 
 .daily-span td.is-down {
