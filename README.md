@@ -286,4 +286,4 @@ After each publish to the hosted platform:
 - Editing the plan from the website (the plan file and `/api/sessions` are the log)
 - Hosted backups beyond what the Cursor database provides
 
-<!-- redeploy 2026-12-07c: re-attach production DATABASE_URL -->
+<!-- redeploy 2026-12-07d: re-attach production DATABASE_URL -->
