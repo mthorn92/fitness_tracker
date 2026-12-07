@@ -272,6 +272,14 @@ If WHOOP is down, daily still returns stored rows and `sync.ok` is false.
 
 `kcal` is `kilojoule / 4.184`, rounded. `cycle_closed` is true when the cycle has an end and `score_state` is `SCORED`. `date` is the Australia/Melbourne waking date: the calendar date of the cycle start when that local time is before noon, otherwise the next date (an evening sleep onset belongs to the following morning). A workout's date is the Melbourne calendar date of its start. The server calls `https://api.prod.whoop.com/developer/v2/cycle`, `/developer/v2/recovery`, `/developer/v2/activity/sleep` and `/developer/v2/activity/workout`, following `nextToken`.
 
+## Republish checklist
+
+After each publish to the hosted platform:
+
+1. Call authenticated `GET /api/health` on the live app URL (same headers as `/api/log`: `x-cursor-app-token` and `Authorization: Bearer`).
+2. Confirm `db` is `connected`, and note `sha`, `url_source`, and `deployment` if anything looks wrong.
+3. If `db` is not `connected` (for example `missing_url`), make a no-op commit and republish so the database binding is attached again.
+
 ## Not included yet
 
 - Wiring the Grok Bot’s connection to the published URL + token (test one meal first)
