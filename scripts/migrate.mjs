@@ -1,7 +1,25 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL?.trim() ?? "";
+const URL_KEYS = [
+  "FITNESS_DATABASE_URL",
+  "DATABASE_URL",
+  "POSTGRES_URL",
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL_NON_POOLING",
+];
+
+function resolveDatabaseUrl() {
+  for (const key of URL_KEYS) {
+    const value = process.env[key]?.trim() ?? "";
+    if (value !== "") return value;
+  }
+  return "";
+}
+
+const url = resolveDatabaseUrl();
+console.log(`migrate: database url ${url === "" ? "MISSING" : "SET"}`);
+
 const files = (await readdir("migrations").catch(() => []))
   .filter((f) => f.endsWith(".sql"))
   .sort();

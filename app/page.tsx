@@ -4,6 +4,7 @@ import { Dashboard } from "@/components/Dashboard";
 import { parseDashboardTab } from "@/components/dashboard-tab";
 import { parseChartRange } from "@/lib/chart-range";
 import { getDashboardPageData } from "@/lib/data";
+import { isDatabaseUnavailable, probeDatabase } from "@/lib/db";
 import { getExerciseBoard } from "@/lib/exercise-board";
 import { todayIsoDate } from "@/lib/format";
 import { listRideScores } from "@/lib/ride-scores";
@@ -20,6 +21,17 @@ export default function HomePage({ searchParams }: PageProps<"/">) {
   );
 }
 
+function DatabaseNotConnectedCard() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-zinc-950 p-6 text-zinc-100">
+      <div className="max-w-md rounded-xl border border-zinc-700 bg-zinc-900 p-6 text-center shadow-lg">
+        <p className="text-lg font-medium">Database not connected on this deployment</p>
+        <p className="mt-2 text-sm text-zinc-400">Republish needed</p>
+      </div>
+    </div>
+  );
+}
+
 async function DietDashboard({
   searchParams,
 }: {
@@ -32,13 +44,31 @@ async function DietDashboard({
   const range = parseChartRange(params.range);
   const calendarToday = todayIsoDate("Australia/Melbourne");
   const trainingDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : calendarToday;
-  const [diet, board, activity, runs, rides] = await Promise.all([
-    getDashboardPageData(date, range),
-    getExerciseBoard(trainingDate),
-    loadExerciseActivities(trainingDate),
-    listRunScores({ from: RUNS_TILE_FROM }),
-    listRideScores({ from: RIDES_TILE_FROM }),
-  ]);
+
+  const dbStatus = await probeDatabase();
+  if (dbStatus === "missing_url" || dbStatus === "unreachable") {
+    return <DatabaseNotConnectedCard />;
+  }
+
+  let diet;
+  let board;
+  let activity;
+  let runs;
+  let rides;
+  try {
+    [diet, board, activity, runs, rides] = await Promise.all([
+      getDashboardPageData(date, range),
+      getExerciseBoard(trainingDate),
+      loadExerciseActivities(trainingDate),
+      listRunScores({ from: RUNS_TILE_FROM }),
+      listRideScores({ from: RIDES_TILE_FROM }),
+    ]);
+  } catch (error) {
+    if (isDatabaseUnavailable(error)) {
+      return <DatabaseNotConnectedCard />;
+    }
+    throw error;
+  }
 
   return (
     <Dashboard

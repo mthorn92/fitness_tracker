@@ -1,6 +1,17 @@
+import { execSync } from "node:child_process";
 import type { NextConfig } from "next";
 
+let buildSha = "";
+try {
+  buildSha = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+} catch {
+  buildSha = "";
+}
+
 const nextConfig: NextConfig = {
+  env: {
+    BUILD_SHA: buildSha,
+  },
   /* config options here */
   async redirects() {
     return [

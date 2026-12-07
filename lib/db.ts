@@ -3,8 +3,28 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
+export const DATABASE_URL_ENV_KEYS = [
+  "FITNESS_DATABASE_URL",
+  "DATABASE_URL",
+  "POSTGRES_URL",
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL_NON_POOLING",
+] as const;
+
+export type DatabaseUrlEnvKey = (typeof DATABASE_URL_ENV_KEYS)[number];
+
+export const HEALTH_ENV_KEY_NAMES = [
+  ...DATABASE_URL_ENV_KEYS,
+  "CURSOR_APP_DB_INSTALLATION_ID",
+  "CURSOR_APP_DB_STORE_ID",
+  "CURSOR_APP_ID",
+  "LOG_API_TOKEN",
+  "WHOOP_CLIENT_ID",
+] as const;
+
 type GlobalDb = {
   __fitnessPool?: pg.Pool;
+  __fitnessPoolUrl?: string;
   __fitnessPglite?: Promise<PGlite>;
 };
 
@@ -44,8 +64,16 @@ export function isHostedDeployment(): boolean {
   return trimmed(process.env.CURSOR_APP_ID) !== "" || trimmed(process.env.VERCEL) !== "";
 }
 
+export function resolveDatabaseUrl(): { url: string; source: DatabaseUrlEnvKey | null } {
+  for (const key of DATABASE_URL_ENV_KEYS) {
+    const url = trimmed(process.env[key]);
+    if (url !== "") return { url, source: key };
+  }
+  return { url: "", source: null };
+}
+
 function databaseUrl(): string {
-  return trimmed(process.env.DATABASE_URL);
+  return resolveDatabaseUrl().url;
 }
 
 function pgliteAllowedWithoutUrl(): boolean {
@@ -173,19 +201,34 @@ export async function withTransaction<T>(fn: (query: SqlQuery) => Promise<T>): P
 }
 
 function poolFor(url: string): pg.Pool {
-  if (!globalForDb.__fitnessPool) {
-    const pool = new pg.Pool({
-      connectionString: url,
-      max: 5,
-      connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
-      query_timeout: QUERY_TIMEOUT_MS,
-    });
-    pool.on("error", (error) => {
-      console.error("[db] idle pool client error", error);
-    });
-    globalForDb.__fitnessPool = pool;
+  if (globalForDb.__fitnessPool && globalForDb.__fitnessPoolUrl === url) {
+    return globalForDb.__fitnessPool;
   }
-  return globalForDb.__fitnessPool;
+  if (globalForDb.__fitnessPool) {
+    void globalForDb.__fitnessPool.end().catch(() => {});
+    globalForDb.__fitnessPool = undefined;
+    globalForDb.__fitnessPoolUrl = undefined;
+  }
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 5,
+    connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
+    query_timeout: QUERY_TIMEOUT_MS,
+  });
+  pool.on("error", (error) => {
+    console.error("[db] idle pool client error", error);
+  });
+  globalForDb.__fitnessPool = pool;
+  globalForDb.__fitnessPoolUrl = url;
+  return pool;
+}
+
+export function envKeyPresence(): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const key of HEALTH_ENV_KEY_NAMES) {
+    out[key] = trimmed(process.env[key]) !== "";
+  }
+  return out;
 }
 
 function pglite(): Promise<PGlite> {
