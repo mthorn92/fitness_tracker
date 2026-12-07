@@ -27,12 +27,24 @@ import {
 } from "@/lib/whoop-shape";
 import {
   readCycleWakingDates,
+  readWhoopDaySyncMap,
   readWhoopRows,
   readWhoopStatus,
   setWhoopLastSync,
+  touchWhoopDaySyncRange,
   upsertWhoopRows,
   withWhoopLock,
 } from "@/lib/whoop-store";
+
+const WHOOP_AUTO_REFRESH_MS = 15 * 60 * 1000;
+
+export type WhoopRefreshMode = boolean | "auto";
+
+export function parseWhoopRefresh(refresh: string | null): WhoopRefreshMode {
+  if (refresh === "0") return false;
+  if (refresh === "auto") return "auto";
+  return true;
+}
 
 const CYCLE_PATH = "/developer/v2/cycle";
 const RECOVERY_PATH = "/developer/v2/recovery";
@@ -111,10 +123,17 @@ export async function refreshWhoopAccessToken(options?: {
 export async function loadWhoopDaily(
   from: string,
   to: string,
-  options: { sync: boolean; fetchImpl?: typeof fetch; now?: number },
+  options: { sync: WhoopRefreshMode; fetchImpl?: typeof fetch; now?: number },
 ): Promise<WhoopDailyResponse> {
+  const now = options.now ?? Date.now();
+  const shouldSync =
+    options.sync === true
+      ? true
+      : options.sync === "auto"
+        ? await whoopRangeNeedsRefresh(from, to, now)
+        : false;
   let sync: WhoopSync;
-  if (!options.sync) {
+  if (!shouldSync) {
     sync = { ok: true, skipped: true };
   } else {
     try {
@@ -128,6 +147,20 @@ export async function loadWhoopDaily(
   return { connected: status.connected, sync, days: shapeWhoopDays(rows) };
 }
 
+async function whoopRangeNeedsRefresh(from: string, to: string, now: number): Promise<boolean> {
+  const syncMap = await readWhoopDaySyncMap(from, to);
+  let date = from;
+  while (date <= to) {
+    const syncedAt = syncMap.get(date);
+    if (!syncedAt) return true;
+    const syncedMs = Date.parse(syncedAt);
+    if (!Number.isFinite(syncedMs) || now - syncedMs > WHOOP_AUTO_REFRESH_MS) return true;
+    if (date === to) break;
+    date = shiftIsoDate(date, 1);
+  }
+  return false;
+}
+
 async function syncWhoopRange(
   from: string,
   to: string,
@@ -138,7 +171,7 @@ async function syncWhoopRange(
   let access = await refreshWhoopAccessToken({ now: options.now, fetchImpl });
   if (!access.ok) return access;
   try {
-    return await pullAndStore(access.accessToken, window, fetchImpl);
+    return await pullAndStore(access.accessToken, window, from, to, fetchImpl, options.now);
   } catch (error) {
     if (!(error instanceof WhoopHttpError) || error.code !== "unauthorized") {
       return { ok: false, error: "whoop_unavailable" };
@@ -147,7 +180,7 @@ async function syncWhoopRange(
   access = await refreshWhoopAccessToken({ now: options.now, fetchImpl, force: true });
   if (!access.ok) return access;
   try {
-    return await pullAndStore(access.accessToken, window, fetchImpl);
+    return await pullAndStore(access.accessToken, window, from, to, fetchImpl, options.now);
   } catch {
     return { ok: false, error: "whoop_unavailable" };
   }
@@ -156,7 +189,10 @@ async function syncWhoopRange(
 async function pullAndStore(
   accessToken: string,
   window: { start: string; end: string },
+  from: string,
+  to: string,
   fetchImpl: typeof fetch,
+  now?: number,
 ): Promise<{ ok: true; synced_at: string }> {
   const [cyclesRaw, recoveryRaw, sleepRaw, workoutsRaw] = await Promise.all([
     fetchCollection(CYCLE_PATH, accessToken, window, fetchImpl),
@@ -188,8 +224,9 @@ async function pullAndStore(
   }
   const workouts = workoutsRaw.map(parseWorkoutRecord).filter((row): row is WhoopWorkoutRow => row != null);
   await upsertWhoopRows({ cycles, recovery, sleep, workouts });
-  const synced_at = new Date().toISOString();
+  const synced_at = new Date(now ?? Date.now()).toISOString();
   await setWhoopLastSync(synced_at);
+  await touchWhoopDaySyncRange(from, to, synced_at);
   return { ok: true, synced_at };
 }
 

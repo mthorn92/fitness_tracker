@@ -689,7 +689,7 @@ export async function GET(request: Request) {
         get: {
           summary: "WHOOP days for a date or range",
           description:
-            "Same auth as /api/log. Query date=YYYY-MM-DD, or from and to (at most 31 days). Syncs that range from WHOOP, refreshing the access token when it expires within 5 minutes, then returns stored rows. refresh=0 skips the sync. If WHOOP fails, stored rows are still returned and sync.ok is false. kcal is kilojoule / 4.184, rounded. cycle_closed is true when the cycle has an end and score_state is SCORED. date is the Australia/Melbourne waking date.",
+            "Same auth as /api/log. Query date=YYYY-MM-DD, or from and to (at most 31 days). Syncs that range from WHOOP, refreshing the access token when it expires within 5 minutes, then returns stored rows. refresh=0 skips the sync. refresh=auto syncs only when any requested day was last synced more than 15 minutes ago (otherwise returns stored rows). Omit refresh or use any other value to always sync. If WHOOP fails, stored rows are still returned and sync.ok is false. kcal is kilojoule / 4.184, rounded. cycle_closed is true when the cycle has an end and score_state is SCORED. date is the Australia/Melbourne waking date.",
           parameters: [
             { name: "date", in: "query", schema: { type: "string", example: "2026-12-06" } },
             { name: "from", in: "query", schema: { type: "string" } },

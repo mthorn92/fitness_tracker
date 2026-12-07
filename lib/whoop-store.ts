@@ -1,4 +1,5 @@
 import { sql, withTransaction } from "@/lib/db";
+import { shiftIsoDate } from "@/lib/format";
 import { whoopConfigured } from "@/lib/whoop-oauth";
 import type { WhoopTokenState, WhoopTokenUpdate } from "@/lib/whoop-refresh";
 import type { WhoopCycleRow, WhoopRecoveryRow, WhoopSleepRow, WhoopWorkoutRow } from "@/lib/whoop-shape";
@@ -296,6 +297,43 @@ export async function upsertWhoopRows(input: {
         row.updated_at,
       ],
     );
+  }
+}
+
+export async function readWhoopDaySyncMap(from: string, to: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  const rows = await sql<{ date: string; synced_at: Date | string }>(
+    `select date, synced_at from whoop_day_sync where date >= $1 and date <= $2`,
+    [from, to],
+  );
+  for (const row of rows) {
+    const syncedAt = iso(row.synced_at);
+    if (typeof row.date === "string" && syncedAt) found.set(row.date, syncedAt);
+  }
+  const cycleRows = await sql<{ waking_date: string; synced_at: Date | string | null }>(
+    `select waking_date, max(updated_at) as synced_at
+     from whoop_cycles where waking_date >= $1 and waking_date <= $2
+     group by waking_date`,
+    [from, to],
+  );
+  for (const row of cycleRows) {
+    if (typeof row.waking_date !== "string" || found.has(row.waking_date)) continue;
+    const isoAt = iso(row.synced_at);
+    if (isoAt) found.set(row.waking_date, isoAt);
+  }
+  return found;
+}
+
+export async function touchWhoopDaySyncRange(from: string, to: string, syncedAtIso: string): Promise<void> {
+  let date = from;
+  while (date <= to) {
+    await sql(
+      `insert into whoop_day_sync (date, synced_at) values ($1, $2)
+       on conflict (date) do update set synced_at = excluded.synced_at`,
+      [date, syncedAtIso],
+    );
+    if (date === to) break;
+    date = shiftIsoDate(date, 1);
   }
 }
 
