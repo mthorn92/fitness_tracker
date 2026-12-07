@@ -4,7 +4,13 @@ import { GET as callback } from "../app/api/whoop/callback/route";
 import { GET as connect } from "../app/api/whoop/connect/route";
 import { GET as daily } from "../app/api/whoop/daily/route";
 import { GET as statusRoute } from "../app/api/whoop/status/route";
-import { loadWhoopDaily, parseWhoopRange, refreshWhoopAccessToken, saveWhoopConnection } from "./whoop";
+import {
+  loadWhoopDaily,
+  parseWhoopRange,
+  parseWhoopRefresh,
+  refreshWhoopAccessToken,
+  saveWhoopConnection,
+} from "./whoop";
 import { whoopAuthorizeUrl, WHOOP_SCOPES } from "./whoop-oauth";
 import {
   WHOOP_REFRESH_SKEW_MS,
@@ -395,6 +401,14 @@ describe("whoop", { concurrency: false }, () => {
     assert.equal(text.includes("whoop-test-secret"), false);
   });
 
+  test("parseWhoopRefresh leaves refresh=0, default sync and auto unchanged for other values", () => {
+    assert.equal(parseWhoopRefresh("0"), false);
+    assert.equal(parseWhoopRefresh("auto"), "auto");
+    assert.equal(parseWhoopRefresh(null), true);
+    assert.equal(parseWhoopRefresh(""), true);
+    assert.equal(parseWhoopRefresh("1"), true);
+  });
+
   test("a mocked WHOOP sync upserts rows and a later failure still returns them", async () => {
     process.env.WHOOP_CLIENT_ID = "whoop-client";
     process.env.WHOOP_CLIENT_SECRET = "whoop-test-secret";
@@ -490,7 +504,8 @@ describe("whoop", { concurrency: false }, () => {
       throw new Error("unexpected_url");
     };
 
-    const synced = await loadWhoopDaily("2026-12-06", "2026-12-06", { sync: true, fetchImpl });
+    const baseNow = Date.parse("2026-12-06T12:00:00.000Z");
+    const synced = await loadWhoopDaily("2026-12-06", "2026-12-06", { sync: true, fetchImpl, now: baseNow });
     assert.equal(cyclePages, 2);
     assert.equal(synced.connected, true);
     assert.equal(synced.sync.ok, true);
@@ -527,6 +542,27 @@ describe("whoop", { concurrency: false }, () => {
     assert.equal(called, false);
     assert.deepEqual(skipped.sync, { ok: true, skipped: true });
     assert.equal(skipped.days[0]?.cycle_id, "501");
+
+    const cyclesBeforeAuto = cyclePages;
+    const freshAuto = await loadWhoopDaily("2026-12-06", "2026-12-06", {
+      sync: "auto",
+      fetchImpl: async () => {
+        throw new Error("should not refresh yet");
+      },
+      now: baseNow + 10 * 60 * 1000,
+    });
+    assert.equal(cyclePages, cyclesBeforeAuto);
+    assert.deepEqual(freshAuto.sync, { ok: true, skipped: true });
+
+    cyclePages = 0;
+    const staleAuto = await loadWhoopDaily("2026-12-06", "2026-12-06", {
+      sync: "auto",
+      fetchImpl,
+      now: baseNow + 20 * 60 * 1000,
+    });
+    assert.ok(cyclePages >= 2);
+    assert.equal(staleAuto.sync.ok, true);
+    assert.equal(staleAuto.days[0]?.kcal, 2890);
   });
 });
 
