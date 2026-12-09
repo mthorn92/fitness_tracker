@@ -323,41 +323,42 @@ body {
   min-height: 0;
 }
 
-.chart-plot--scroll .chart-plot-viewport {
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
-  mask-image: linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 8px), #000 100%);
+.chart-range {
+  position: relative;
+  flex: 0 0 auto;
+  height: 8px;
+  margin: 4px 0 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
 }
 
-.chart-plot--scroll[data-can-scroll="true"]::before {
-  content: "";
+.chart-range:active {
+  cursor: grabbing;
+}
+
+.chart-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chart-range-thumb {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 26px;
-  width: 28px;
-  pointer-events: none;
-  z-index: 1;
-  background: linear-gradient(90deg, var(--card), transparent);
+  top: 1px;
+  right: 0;
+  height: 6px;
+  min-width: 18px;
+  max-width: 100%;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
-.chart-earlier-hint {
-  position: absolute;
-  left: 6px;
-  top: 8px;
-  z-index: 2;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--muted);
-  pointer-events: none;
-  opacity: 0.85;
-}
-
-.chart-plot--scroll .chart-wrap {
-  min-width: calc(100% * var(--plot-span, 1));
+@media (max-width: 800px) {
+  .chart-range {
+    display: none;
+  }
 }
 
 .chart-tile:has(.chart-stat) h2,
@@ -573,23 +574,6 @@ body {
     min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-
-  .dashboard[data-tab="diet"] .chart-tile .chart-plot-viewport {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
-  .dashboard[data-tab="diet"] .chart-tile .chart-plot--scroll .chart-plot-viewport {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .dashboard[data-tab="diet"] .chart-tile .chart-plot--scroll .chart-plot-viewport > .chart-wrap {
-    flex: 1 1 auto;
-    min-height: 0;
-    height: auto;
-    align-self: stretch;
   }
 
   .dashboard[data-tab="diet"] .chart-tile .chart-wrap,
