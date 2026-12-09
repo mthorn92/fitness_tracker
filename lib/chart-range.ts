@@ -4,22 +4,74 @@ import { ANCHOR_TDEE_KCAL, blendedMaintenance, logDayNumber } from "@/lib/mainte
 import { maintenanceForCompletedDays } from "@/lib/observed-tdee";
 
 export const CHART_RANGES = [
-  { id: "14d", label: "14d", name: "14 days" },
-  { id: "1m", label: "1m", name: "1 month" },
-  { id: "6m", label: "6m", name: "6 months" },
-  { id: "all", label: "All", name: "All time" },
+  { id: "2w", label: "2W", name: "2 weeks", days: 14 },
+  { id: "4w", label: "4W", name: "4 weeks", days: 28 },
+  { id: "3m", label: "3M", name: "3 months", days: 91 },
+  { id: "all", label: "All", name: "All time", days: null },
 ] as const;
 
 export type ChartRangeId = (typeof CHART_RANGES)[number]["id"];
 
-/** All off (28-day scroll). Persisted as `14d`; legacy `1m` maps here too. */
-export const DEFAULT_CHART_RANGE: ChartRangeId = "14d";
-
-/** Visible day count when All is off. */
-export const CHART_VISIBLE_DAYS = 28;
+/** Four weeks, ending on the latest day. */
+export const DEFAULT_CHART_RANGE: ChartRangeId = "4w";
 
 /** Plot breathing room: one category slot padded on each side of the visible window. */
 export const CHART_X_EDGE_DAYS = 1;
+
+const DAY_MON_LABEL = new Intl.DateTimeFormat("en-AU", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+/** Inclusive day count for a period. All history has no fixed length. */
+export function chartRangeDays(range: ChartRangeId): number | null {
+  if (range === "2w") return 14;
+  if (range === "4w") return 28;
+  if (range === "3m") return 91;
+  return null;
+}
+
+/** First calendar day of a window that ends on `endDate`, inclusive. Null means the full series. */
+export function chartPeriodStartDate(endDate: string, range: ChartRangeId): string | null {
+  const days = chartRangeDays(range);
+  if (days == null) return null;
+  return shiftIsoDate(endDate, -(days - 1));
+}
+
+/** Inclusive index window of a contiguous daily series, ending on the last day. */
+export function chartPeriodWindow(dayCount: number, range: ChartRangeId): { start: number; end: number } {
+  if (dayCount <= 0) return { start: 0, end: -1 };
+  const days = chartRangeDays(range);
+  if (days == null) return { start: 0, end: dayCount - 1 };
+  return { start: Math.max(0, dayCount - days), end: dayCount - 1 };
+}
+
+/**
+ * Days between x labels, counted back from the last day so that day is always labelled.
+ * All history starts at 14 and grows so there are at most about six labels.
+ */
+export function chartTickStep(range: ChartRangeId, dayCount: number): number {
+  const base = range === "2w" ? 4 : range === "4w" ? 7 : 14;
+  if (range !== "all" || dayCount <= 1) return base;
+  let step = base;
+  const labelsFor = (size: number) => Math.floor((dayCount - 1) / size) + 1;
+  while (labelsFor(step) > 6) step += base;
+  return step;
+}
+
+/** Axis text for one category. Empty when this index is not a tick. */
+export function formatChartTickLabel(index: number, dayCount: number, step: number, text: string): string {
+  if (dayCount <= 0 || !Number.isInteger(index) || index < 0 || index >= dayCount) return "";
+  if (step < 1 || (dayCount - 1 - index) % step !== 0) return "";
+  return text;
+}
+
+/** "9 Dec". Non-dates are returned unchanged. */
+export function formatDayMonLabel(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  return DAY_MON_LABEL.format(parseIsoDate(iso));
+}
 
 /** Inclusive index range expanded by edge padding and clamped to the series. */
 export function chartWindowIndices(
@@ -35,19 +87,6 @@ export function chartWindowIndices(
   };
 }
 
-/** Inclusive indices for the latest {@link CHART_VISIBLE_DAYS} slots (scroll pinned to the end). */
-export function chartLatestWindowIndices(labelCount: number): { start: number; end: number } {
-  if (labelCount <= 0) return { start: 0, end: -1 };
-  const windowStart = Math.max(0, labelCount - CHART_VISIBLE_DAYS);
-  return { start: windowStart, end: labelCount - 1 };
-}
-
-/** Edge-padded range for y rescaling on the latest visible slice (non-scroll and scroll). */
-export function chartPaddedLatestWindow(labelCount: number): { start: number; end: number } {
-  const latest = chartLatestWindowIndices(labelCount);
-  return chartWindowIndices(latest.start, latest.end, labelCount);
-}
-
 /** Horizontal layout padding (px) for one edge day on each side of the plot. */
 export function chartXEdgePaddingPx(plotWidthPx: number, labelCount: number): number {
   if (labelCount < 1 || !Number.isFinite(plotWidthPx) || plotWidthPx < 1) return 0;
@@ -55,33 +94,39 @@ export function chartXEdgePaddingPx(plotWidthPx: number, labelCount: number): nu
 }
 
 export function isChartRange(value: string | null | undefined): value is ChartRangeId {
-  return value === "14d" || value === "1m" || value === "6m" || value === "all";
+  return value === "2w" || value === "4w" || value === "3m" || value === "all";
 }
 
-/** Maps legacy range values to the stored on/off preference. */
+/** Maps the current ids and the previous stored values onto a time frame. */
 export function normalizeChartRange(value: string | null | undefined): ChartRangeId {
-  if (value === "6m" || value === "all") return "all";
-  if (value === "14d" || value === "1m") return "14d";
+  if (value === "2w" || value === "4w" || value === "3m" || value === "all") return value;
+  if (value === "14d" || value === "1m") return "4w";
+  if (value === "6m") return "3m";
   return DEFAULT_CHART_RANGE;
+}
+
+/** Known stored or linked value, including the previous ids. Unknown values are ignored. */
+export function coerceChartRange(value: string | null | undefined): ChartRangeId | null {
+  if (
+    value === "2w" ||
+    value === "4w" ||
+    value === "3m" ||
+    value === "all" ||
+    value === "14d" ||
+    value === "1m" ||
+    value === "6m"
+  ) {
+    return normalizeChartRange(value);
+  }
+  return null;
 }
 
 export function parseChartRange(value: string | string[] | undefined): ChartRangeId {
   const raw = Array.isArray(value) ? value[0] : value;
-  if (!raw) return DEFAULT_CHART_RANGE;
-  return normalizeChartRange(raw);
+  return coerceChartRange(raw) ?? DEFAULT_CHART_RANGE;
 }
 
-/** Full-history condensed view (trend lines only, no scroll). */
-export function chartAllEnabled(range: ChartRangeId): boolean {
-  return range === "6m" || range === "all";
-}
-
-/** @deprecated Weekly buckets removed; kept for callers that read the flag. */
-export function isWeeklyChartRange(_range: ChartRangeId): boolean {
-  return false;
-}
-
-/** Server data window: charts scroll client-side over the full log. */
+/** Server still loads the full log. The client cuts each chart to the selected frame. */
 export function chartRangeStart(_range: ChartRangeId, _endDate: string): string | null {
   return null;
 }
@@ -168,6 +213,9 @@ export type DietChartModel = {
   openToday: boolean;
   /** Index of the selected day on the plotted axis, when that day is in the window. */
   highlightIndex: number | null;
+  /** ISO dates parallel to the plotted points. */
+  dates: string[];
+  range: ChartRangeId;
 };
 
 function finiteOrNull(value: number | null | undefined): number | null {
@@ -251,7 +299,7 @@ export function formatProteinPerDay(value: number | null): string | null {
 
 export function formatFibrePerDay(value: number | null): string | null {
   if (value == null || !Number.isFinite(value)) return null;
-  return `Avg ${formatNumber(Math.round(value))} g/day`;
+  return `Avg ${formatNumber(value, 1)} g/day`;
 }
 
 export function formatWaterPerDay(value: number | null): string | null {
@@ -317,6 +365,7 @@ function emptyModel(
   condensed: boolean,
   goalWeightKg: number,
   targets: DietChartTargets,
+  range: ChartRangeId,
 ): DietChartModel {
   const factor = weekly ? 7 : 1;
   return {
@@ -351,6 +400,8 @@ function emptyModel(
     inProgress: [],
     openToday: false,
     highlightIndex: null,
+    dates: [],
+    range,
   };
 }
 
@@ -362,6 +413,7 @@ function toSeries(
   days: ChartPoint[],
   highlightIndex: number | null,
   condensed: boolean,
+  range: ChartRangeId,
 ): DietChartModel {
   const factor = weekly ? 7 : 1;
   const counted = days.filter((day) => day.includeInAverage);
@@ -401,6 +453,8 @@ function toSeries(
     inProgress: points.map((point) => point.inProgress),
     openToday: days.some((day) => day.inProgress),
     highlightIndex,
+    dates: points.map((point) => point.date),
+    range,
   };
 }
 
@@ -414,9 +468,9 @@ export function isOpenToday(
 }
 
 /**
- * Window and, for 6 months and all time, weekly buckets for the diet charts.
+ * Cuts the diet charts to the selected time frame, ending on the latest day.
  *
- * Averages use every logged day in the window, not the weekly bar heights.
+ * Averages use every logged day in that window.
  * Cumulative deficit lines keep their running total from before the window.
  * `weightRolling7` is parallel to `days` and already includes the 7-day window.
  */
@@ -437,8 +491,7 @@ export function buildDietChartModel(input: {
     if (latest == null || day.date > latest) return day.date;
     return latest;
   }, null);
-  const condensed = chartAllEnabled(input.range);
-  if (end == null) return emptyModel(false, condensed, input.goalWeightKg, input.targets);
+  if (end == null) return emptyModel(false, false, input.goalWeightKg, input.targets, input.range);
 
   const fixed = fixedTdeeCumulativeForChartDays(
     input.days.map((day) => ({
@@ -488,7 +541,7 @@ export function buildDietChartModel(input: {
       fibreG: loggedFibre(day),
       waterL: loggedWater(day),
       whoopKcal: isOpenToday(day, input.today) ? null : finiteOrNull(day.whoop_burn_kcal),
-      deficitCumulative: day.deficit_kcal == null ? null : finiteOrNull(day.cumulative_deficit_kcal),
+      deficitCumulative: finiteOrNull(day.cumulative_deficit_kcal),
       fixedCumulative: finiteOrNull(fixed.values[index]),
       dailyCumulative: finiteOrNull(dailyValues[index]),
       inProgress: isOpenToday(day, input.today),
@@ -496,12 +549,8 @@ export function buildDietChartModel(input: {
     });
   });
   visible.sort((a, b) => a.date.localeCompare(b.date));
-  const points = visible;
-  const averageDays = condensed
-    ? visible
-    : visible.length <= CHART_VISIBLE_DAYS
-      ? visible
-      : visible.slice(-CHART_VISIBLE_DAYS);
+  const periodStart = chartPeriodStartDate(visible[visible.length - 1]?.date ?? end, input.range);
+  const points = periodStart == null ? visible : visible.filter((point) => point.date >= periodStart);
   const highlight = input.highlightDate;
   const highlightIndex =
     highlight == null ? null : points.findIndex((point) => point.date === highlight);
@@ -510,8 +559,9 @@ export function buildDietChartModel(input: {
     false,
     input.goalWeightKg,
     input.targets,
-    averageDays,
+    points,
     highlightIndex != null && highlightIndex >= 0 ? highlightIndex : null,
-    condensed,
+    false,
+    input.range,
   );
 }

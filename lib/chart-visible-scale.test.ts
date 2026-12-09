@@ -1,39 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  chartIndexWindow,
-  chartWindowMaxStart,
-  latestChartWindow,
-  niceAxisBounds,
-  valuesInWindow,
-  yBoundsForValues,
-} from "./chart-visible-scale";
-
-test("the latest window is the last 28 days and shorter series stay whole", () => {
-  assert.deepEqual(latestChartWindow(100, 28), { start: 72, end: 99 });
-  assert.equal(latestChartWindow(100, 28).end - latestChartWindow(100, 28).start + 1, 28);
-  assert.deepEqual(latestChartWindow(28, 28), { start: 0, end: 27 });
-  assert.deepEqual(latestChartWindow(10, 28), { start: 0, end: 9 });
-  assert.deepEqual(latestChartWindow(0, 28), { start: 0, end: -1 });
-  assert.equal(chartWindowMaxStart(100, 28), 72);
-  assert.equal(chartWindowMaxStart(10, 28), 0);
-});
-
-test("a window start clamps into the series and keeps the visible length", () => {
-  assert.deepEqual(chartIndexWindow(90, 10, 28), { start: 10, end: 37 });
-  assert.equal(chartIndexWindow(90, 10, 28).end - chartIndexWindow(90, 10, 28).start + 1, 28);
-  assert.deepEqual(chartIndexWindow(90, -4, 28), { start: 0, end: 27 });
-  assert.deepEqual(chartIndexWindow(90, 80, 28), { start: 62, end: 89 });
-  assert.deepEqual(chartIndexWindow(90, 10.6, 28), { start: 11, end: 38 });
-  assert.deepEqual(chartIndexWindow(90, Number.NaN, 28), latestChartWindow(90, 28));
-});
-
-test("window values are only the days inside the inclusive range", () => {
-  const kcal = [10, 20, 30, 40];
-  const burn = [1, 2, 3, 4];
-  assert.deepEqual(valuesInWindow([kcal, burn], { start: 1, end: 2 }), [20, 30, 2, 3]);
-  assert.deepEqual(valuesInWindow([kcal], { start: 0, end: -1 }), []);
-});
+import { niceAxisBounds, yBoundsForValues } from "./chart-visible-scale";
 
 test("y bounds pad the visible values", () => {
   const bounds = yBoundsForValues([10, 20]);

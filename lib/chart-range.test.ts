@@ -1,23 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { shiftIsoDate } from "./format";
 import {
   addCalendarMonths,
   averageLineValue,
   buildDietChartModel,
   isOpenToday,
+  chartPeriodStartDate,
+  chartPeriodWindow,
   chartRangeStart,
-  chartLatestWindowIndices,
-  chartPaddedLatestWindow,
+  chartTickStep,
   chartWindowIndices,
   chartXEdgePaddingPx,
+  formatChartTickLabel,
+  formatDayMonLabel,
   formatKcalPerDay,
   formatFibrePerDay,
   formatProteinPerDay,
   formatWaterPerDay,
   loggedFibre,
   formatWeekStartLabel,
-  isWeeklyChartRange,
   meanOfLogged,
+  normalizeChartRange,
   parseChartRange,
   sumOfLogged,
   weekStartMonday,
@@ -40,21 +44,57 @@ function day(partial: Partial<RangeDay> & { date: string }): RangeDay {
   };
 }
 
-test("an unknown range falls back to All off (28-day scroll)", () => {
-  assert.equal(parseChartRange(undefined), "14d");
-  assert.equal(parseChartRange(""), "14d");
-  assert.equal(parseChartRange("nope"), "14d");
-  assert.equal(parseChartRange(["all", "14d"]), "all");
-  assert.equal(parseChartRange("6m"), "all");
-  assert.equal(parseChartRange("1m"), "14d");
-  assert.equal(isWeeklyChartRange("6m"), false);
-  assert.equal(isWeeklyChartRange("all"), false);
+test("an unknown range falls back to 4W and old stored values map onto the new frames", () => {
+  assert.equal(parseChartRange(undefined), "4w");
+  assert.equal(parseChartRange(""), "4w");
+  assert.equal(parseChartRange("nope"), "4w");
+  assert.equal(parseChartRange(["all", "2w"]), "all");
+  assert.equal(normalizeChartRange("14d"), "4w");
+  assert.equal(normalizeChartRange("1m"), "4w");
+  assert.equal(normalizeChartRange("6m"), "3m");
+  assert.equal(normalizeChartRange("all"), "all");
+  assert.equal(normalizeChartRange("2w"), "2w");
+  assert.equal(parseChartRange("6m"), "3m");
+  assert.equal(parseChartRange("1m"), "4w");
+  assert.equal(parseChartRange("4w"), "4w");
 });
 
-test("chart data loads the full log for client-side scroll", () => {
-  assert.equal(chartRangeStart("14d", "2026-11-13"), null);
+test("chart data loads the full log and the client cuts the frame", () => {
+  assert.equal(chartRangeStart("4w", "2026-11-13"), null);
   assert.equal(chartRangeStart("all", "2026-11-13"), null);
   assert.equal(addCalendarMonths("2026-01-31", -1), "2025-12-31");
+});
+
+test("each period is a window ending on the last day", () => {
+  assert.deepEqual(chartPeriodWindow(0, "2w"), { start: 0, end: -1 });
+  assert.deepEqual(chartPeriodWindow(10, "4w"), { start: 0, end: 9 });
+  assert.deepEqual(chartPeriodWindow(100, "2w"), { start: 86, end: 99 });
+  assert.equal(chartPeriodWindow(100, "2w").end - chartPeriodWindow(100, "2w").start + 1, 14);
+  assert.deepEqual(chartPeriodWindow(100, "4w"), { start: 72, end: 99 });
+  assert.equal(chartPeriodWindow(100, "4w").end - chartPeriodWindow(100, "4w").start + 1, 28);
+  assert.deepEqual(chartPeriodWindow(100, "3m"), { start: 9, end: 99 });
+  assert.equal(chartPeriodWindow(100, "3m").end - chartPeriodWindow(100, "3m").start + 1, 91);
+  assert.deepEqual(chartPeriodWindow(100, "all"), { start: 0, end: 99 });
+  assert.equal(chartPeriodStartDate("2026-11-30", "2w"), "2026-11-17");
+  assert.equal(chartPeriodStartDate("2026-11-30", "4w"), shiftIsoDate("2026-11-30", -27));
+  assert.equal(chartPeriodStartDate("2026-11-30", "3m"), shiftIsoDate("2026-11-30", -90));
+  assert.equal(chartPeriodStartDate("2026-11-30", "all"), null);
+});
+
+test("tick steps count back from the last day and All stays near six labels", () => {
+  assert.equal(chartTickStep("2w", 14), 4);
+  assert.equal(chartTickStep("4w", 28), 7);
+  assert.equal(chartTickStep("3m", 91), 14);
+  assert.equal(chartTickStep("all", 28), 14);
+  assert.equal(chartTickStep("all", 91), 28);
+  const longStep = chartTickStep("all", 400);
+  const longLabels = Math.floor((400 - 1) / longStep) + 1;
+  assert.ok(longLabels <= 6);
+  assert.equal(formatChartTickLabel(13, 14, 4, "17 Nov"), "17 Nov");
+  assert.equal(formatChartTickLabel(12, 14, 4, "16 Nov"), "");
+  assert.equal(formatChartTickLabel(9, 14, 4, "13 Nov"), "13 Nov");
+  assert.equal(formatChartTickLabel(1, 14, 4, "5 Nov"), "5 Nov");
+  assert.equal(formatDayMonLabel("2026-11-17"), "17 Nov");
 });
 
 test("All off keeps daily bars across the full log", () => {
@@ -65,7 +105,7 @@ test("All off keeps daily bars across the full log", () => {
       day({ date: "2026-11-13", kcal: 2000, protein_g: 150, water_l: 3 }),
     ],
     weightRolling7: [1, 2, 3],
-    range: "14d",
+    range: "4w",
     targets,
     goalWeightKg: 95,
   });
@@ -129,7 +169,7 @@ test("All on keeps daily points (no weekly buckets) and condenses the tile", () 
   assert.equal(weekStartMonday("2026-11-09"), "2026-11-09");
   assert.equal(formatWeekStartLabel("2026-11-09"), "9 Nov");
   assert.equal(model.weekly, false);
-  assert.equal(model.condensed, true);
+  assert.equal(model.condensed, false);
   assert.deepEqual(model.labels, ["2026-11-08", "2026-11-09", "2026-11-10", "2026-11-11"]);
   assert.deepEqual(model.kcal, [500, 1000, null, 2000]);
   assert.deepEqual(model.proteinG, [40, 100, null, 0]);
@@ -153,12 +193,12 @@ test("period averages skip days without logged data and stay per day", () => {
       day({ date: "2026-11-15", kcal: null, protein_g: 400, water_l: 0 }),
     ],
     weightRolling7: Array(11).fill(null),
-    range: "6m",
+    range: "3m",
     targets,
     goalWeightKg: 95,
   });
 
-  assert.equal(model.condensed, true);
+  assert.equal(model.condensed, false);
   assert.equal(model.averages.kcalPerDay, 1300);
   assert.equal(model.averages.kcalLine, 1300);
   assert.equal(meanOfLogged([2000, null, 1000]), 1500);
@@ -172,7 +212,7 @@ test("a partial week still uses the full weekly target", () => {
   const model = buildDietChartModel({
     days: [day({ date: "2026-11-13", kcal: 1800, protein_g: 140, water_l: 2.5, weight_kg: 99 })],
     weightRolling7: [104],
-    range: "6m",
+    range: "3m",
     targets,
     goalWeightKg: 95,
   });
@@ -203,14 +243,38 @@ test("cumulative lines keep history from before the selected window", () => {
       }),
     ],
     weightRolling7: [100, 99],
-    range: "14d",
+    range: "4w",
     targets,
     goalWeightKg: 95,
   });
 
-  assert.deepEqual(model.labels, ["2026-10-01", "2026-11-13"]);
-  assert.deepEqual(model.deficitWhoop, [500, 1200]);
-  assert.deepEqual(model.deficitFixed, [800, 1800]);
+  assert.deepEqual(model.labels, ["2026-11-13"]);
+  assert.deepEqual(model.deficitWhoop, [1200]);
+  assert.deepEqual(model.deficitFixed, [1800]);
+});
+
+test("the plotted series and the header averages use the same period", () => {
+  const end = "2026-11-30";
+  const days: RangeDay[] = [];
+  for (let index = 0; index < 100; index += 1) {
+    const date = shiftIsoDate(end, -(99 - index));
+    days.push(day({ date, kcal: index < 86 ? 9000 : 1000, protein_g: 10, fibre_g: 1.5 }));
+  }
+  const rolling = days.map(() => null);
+  const two = buildDietChartModel({ days, weightRolling7: rolling, range: "2w", targets, goalWeightKg: 95 });
+  assert.equal(two.dates.length, 14);
+  assert.equal(two.dates[0], "2026-11-17");
+  assert.equal(two.dates.at(-1), end);
+  assert.equal(two.averages.kcalPerDay, 1000);
+  const four = buildDietChartModel({ days, weightRolling7: rolling, range: "4w", targets, goalWeightKg: 95 });
+  assert.equal(four.dates.length, 28);
+  assert.equal(four.dates[0], shiftIsoDate(end, -27));
+  const three = buildDietChartModel({ days, weightRolling7: rolling, range: "3m", targets, goalWeightKg: 95 });
+  assert.equal(three.dates.length, 91);
+  assert.equal(three.dates[0], shiftIsoDate(end, -90));
+  const all = buildDietChartModel({ days, weightRolling7: rolling, range: "all", targets, goalWeightKg: 95 });
+  assert.equal(all.dates.length, 100);
+  assert.ok((all.averages.kcalPerDay ?? 0) > 1000);
 });
 
 test("an open today stays off the WHOOP line and the averages", () => {
@@ -228,7 +292,7 @@ test("an open today stays off the WHOOP line and the averages", () => {
       }),
     ],
     weightRolling7: [null, null, null],
-    range: "14d",
+    range: "4w",
     targets,
     goalWeightKg: 95,
     today: "2026-11-15",
@@ -260,7 +324,7 @@ test("a closed today counts toward the WHOOP line and the average", () => {
       }),
     ],
     weightRolling7: [null, null],
-    range: "14d",
+    range: "4w",
     targets,
     goalWeightKg: 95,
     today: "2026-11-15",
@@ -292,7 +356,7 @@ test("weekly totals keep today's food and drop an open WHOOP burn", () => {
     today: "2026-11-15",
   });
 
-  assert.equal(model.condensed, true);
+  assert.equal(model.condensed, false);
   assert.deepEqual(model.kcal, [2000, 400]);
   assert.deepEqual(model.whoopKcal, [2200, null]);
   assert.deepEqual(model.inProgress, [false, true]);
@@ -304,7 +368,8 @@ test("weekly totals keep today's food and drop an open WHOOP burn", () => {
 test("average stat lines stay per day", () => {
   assert.equal(formatKcalPerDay(1842.4), "Avg 1,842 kcal/day");
   assert.equal(formatProteinPerDay(150.6), "Avg 151 g/day");
-  assert.equal(formatFibrePerDay(18.2), "Avg 18 g/day");
+  assert.equal(formatFibrePerDay(18.2), "Avg 18.2 g/day");
+  assert.equal(formatFibrePerDay(18), "Avg 18.0 g/day");
   assert.equal(formatWaterPerDay(2.55), "Avg 2.6 L/day");
   assert.equal(formatKcalPerDay(null), null);
   assert.equal(formatWaterPerDay(null), null);
@@ -314,12 +379,6 @@ test("chart window indices pad one day on each side", () => {
   assert.deepEqual(chartWindowIndices(5, 10, 20), { start: 4, end: 11 });
   assert.deepEqual(chartWindowIndices(0, 2, 3), { start: 0, end: 2 });
   assert.deepEqual(chartWindowIndices(8, 9, 10), { start: 7, end: 9 });
-});
-
-test("latest window padding stays inside the series", () => {
-  assert.deepEqual(chartLatestWindowIndices(10), { start: 0, end: 9 });
-  assert.deepEqual(chartLatestWindowIndices(40), { start: 12, end: 39 });
-  assert.deepEqual(chartPaddedLatestWindow(40), { start: 11, end: 39 });
 });
 
 test("x edge padding is one category width", () => {
