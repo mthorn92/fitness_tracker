@@ -127,11 +127,11 @@ test("the window follows Melbourne midnight, not UTC midnight", () => {
 
 test("nutrient means use the same 7, 14 and 21 day windows and skip days with no food", () => {
   const days = [
-    { date: "2026-11-14", kcal: 2100, protein_g: 100, carbs_g: 150, fat_g: 70, water_l: 2 },
-    { date: "2026-11-20", kcal: null, protein_g: 0, carbs_g: 0, fat_g: 0, water_l: 3 },
-    { date: "2026-11-21", kcal: 2300, protein_g: 180.2, carbs_g: 160.4, fat_g: 80, water_l: 1.5 },
-    { date: "2026-12-04", kcal: 2000, protein_g: 170, carbs_g: 140, fat_g: 60.5, water_l: 2.25 },
-    { date: "2026-12-05", kcal: 2538, protein_g: 200, carbs_g: 200, fat_g: 90, water_l: 1 },
+    { date: "2026-11-14", kcal: 2100, protein_g: 100, carbs_g: 150, fat_g: 70, fibre_g: 12, water_l: 2 },
+    { date: "2026-11-20", kcal: null, protein_g: 0, carbs_g: 0, fat_g: 0, fibre_g: 0, water_l: 3 },
+    { date: "2026-11-21", kcal: 2300, protein_g: 180.2, carbs_g: 160.4, fat_g: 80, fibre_g: 18, water_l: 1.5 },
+    { date: "2026-12-04", kcal: 2000, protein_g: 170, carbs_g: 140, fat_g: 60.5, fibre_g: 22, water_l: 2.25 },
+    { date: "2026-12-05", kcal: 2538, protein_g: 200, carbs_g: 200, fat_g: 90, fibre_g: 25, water_l: 1 },
   ];
 
   const week = rollingNutrientMeans(days, "2026-12-05", 7);

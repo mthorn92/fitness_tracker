@@ -87,6 +87,7 @@ export type LoggedNutrientDay = {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  fibre_g: number;
   water_l: number;
 };
 
@@ -96,6 +97,7 @@ export type NutrientMeans = {
   proteinG: number | null;
   carbsG: number | null;
   fatG: number | null;
+  fibreG: number | null;
   waterL: number | null;
 };
 
@@ -104,6 +106,7 @@ const EMPTY_NUTRIENTS: NutrientMeans = {
   proteinG: null,
   carbsG: null,
   fatG: null,
+  fibreG: null,
   waterL: null,
 };
 
@@ -130,6 +133,7 @@ export function rollingNutrientMeans(
   let protein = 0;
   let carbs = 0;
   let fat = 0;
+  let fibre = 0;
   let water = 0;
   let count = 0;
   for (let date = start; date <= end; date = shiftIsoDate(date, 1)) {
@@ -139,6 +143,7 @@ export function rollingNutrientMeans(
     protein += Number.isFinite(day.protein_g) ? day.protein_g : 0;
     carbs += Number.isFinite(day.carbs_g) ? day.carbs_g : 0;
     fat += Number.isFinite(day.fat_g) ? day.fat_g : 0;
+    fibre += Number.isFinite(day.fibre_g) ? day.fibre_g : 0;
     water += Number.isFinite(day.water_l) ? day.water_l : 0;
     count += 1;
   }
@@ -148,6 +153,7 @@ export function rollingNutrientMeans(
     proteinG: protein / count,
     carbsG: carbs / count,
     fatG: fat / count,
+    fibreG: fibre / count,
     waterL: water / count,
   };
 }

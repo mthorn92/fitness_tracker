@@ -8,7 +8,7 @@ export async function GET(request: Request) {
     openapi: "3.1.0",
     info: {
       title: "Training log",
-        version: "1.6.0",
+        version: "1.7.0",
       description:
         "Personal food, water, weight, exercise, WHOOP and saved-meal log. The Grok Bot writes here; the website only displays it. Always send a stable id so a correction updates the same row. Saved meals upsert by name. Optional flat day fields whoop_burn_kcal, cycle_closed, strain, recovery_pct are additive aliases. Strength and run sessions are a separate additive API at /api/sessions and do not change /api/log or the food budget.",
     },
@@ -45,6 +45,12 @@ export async function GET(request: Request) {
             protein_g: { type: "number", example: 20 },
             carbs_g: { type: "number", example: 8 },
             fat_g: { type: "number", example: 4 },
+            fibre_g: {
+              type: ["number", "null"],
+              minimum: 0,
+              description: "Optional grams of fibre when recorded. Omitted on write leaves existing rows unchanged.",
+              example: 3.5,
+            },
             saved_meal: {
               type: "string",
               description: "Optional saved-meal name; macros fill in when omitted",
@@ -94,6 +100,12 @@ export async function GET(request: Request) {
             protein_g: { type: "number", example: 38 },
             carbs_g: { type: "number", example: 41 },
             fat_g: { type: "number", example: 6 },
+            fibre_g: {
+              type: ["number", "null"],
+              minimum: 0,
+              description: "Optional grams of fibre per serve.",
+              example: 8,
+            },
             serve: { type: "string", example: "1 of 8" },
             recipe: { type: "string" },
           },

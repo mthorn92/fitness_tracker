@@ -46,6 +46,7 @@ export async function POST(request: Request) {
     if (!date) return json({ error: "invalid_date" }, 400);
   
     const foods = parseFoods(body.foods, date);
+    if (foods === "invalid_fibre_g") return json({ error: "invalid_fibre_g" }, 400);
     if (foods === "invalid") return json({ error: "invalid_foods" }, 400);
     const water = parseWater(body.water, date);
     if (water === "invalid") return json({ error: "invalid_water" }, 400);
@@ -122,7 +123,7 @@ export async function POST(request: Request) {
   
   });}
 
-function parseFoods(value: unknown, date: string): FoodInput[] | "invalid" {
+function parseFoods(value: unknown, date: string): FoodInput[] | "invalid" | "invalid_fibre_g" {
   if (value == null) return [];
   const items = asArray(value);
   if (!items) return "invalid";
@@ -142,7 +143,7 @@ function parseFoods(value: unknown, date: string): FoodInput[] | "invalid" {
       if (value == null) return "invalid";
       planned = value;
     }
-    foods.push({
+    const food: FoodInput = {
       id: asId(row.id) ?? undefined,
       date,
       time,
@@ -154,7 +155,13 @@ function parseFoods(value: unknown, date: string): FoodInput[] | "invalid" {
       meal: asString(row.meal, 40),
       saved_meal: savedMeal,
       planned,
-    });
+    };
+    if ("fibre_g" in row) {
+      const fibre = asNumber(row.fibre_g);
+      if (fibre == null || fibre < 0) return "invalid_fibre_g";
+      food.fibre_g = fibre;
+    }
+    foods.push(food);
   }
   return foods;
 }
@@ -220,7 +227,7 @@ function parseSavedMeals(value: unknown): SavedMealInput[] | "invalid" {
     const name = asString(row.name, 120);
     const kcal = asNumber(row.kcal);
     if (!name || kcal == null) return "invalid";
-    meals.push({
+    const meal: SavedMealInput = {
       name,
       kcal,
       protein_g: asNumber(row.protein_g) ?? 0,
@@ -228,7 +235,13 @@ function parseSavedMeals(value: unknown): SavedMealInput[] | "invalid" {
       fat_g: asNumber(row.fat_g) ?? 0,
       serve: asString(row.serve, 120),
       recipe: asString(row.recipe, 2000),
-    });
+    };
+    if ("fibre_g" in row) {
+      const fibre = asNumber(row.fibre_g);
+      if (fibre == null || fibre < 0) return "invalid";
+      meal.fibre_g = fibre;
+    }
+    meals.push(meal);
   }
   return meals;
 }
