@@ -238,10 +238,14 @@ function selectedBand(index: number | null, color: string): Plugin {
       if (!Number.isFinite(x) || x < area.left || x > area.right) return;
       const step = labels > 1 ? Math.abs(scale.getPixelForValue(1) - scale.getPixelForValue(0)) : 28;
       const width = Math.max(12, Math.min(step * 0.72, area.width));
+      // The first and last days sit on the plot edge. Keep the column inside it.
+      const left = Math.max(area.left, x - width / 2);
+      const right = Math.min(area.right, x + width / 2);
+      if (right - left < 1) return;
       const ctx = chart.ctx;
       ctx.save();
       ctx.fillStyle = hexAlpha(color, 0.08);
-      ctx.fillRect(x - width / 2, area.top, width, area.bottom - area.top);
+      ctx.fillRect(left, area.top, right - left, area.bottom - area.top);
       ctx.restore();
     },
   };
