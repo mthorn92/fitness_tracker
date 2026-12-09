@@ -8,7 +8,14 @@ import {
   formatProteinPerDay,
   type DietChartModel,
 } from "@/lib/chart-range";
-import { yBoundsForValues } from "@/lib/chart-visible-scale";
+import {
+  chartIndexWindow,
+  latestChartWindow,
+  niceAxisBounds,
+  valuesInWindow,
+  yBoundsForValues,
+  type ChartIndexWindow,
+} from "@/lib/chart-visible-scale";
 import { proteinAxis, targetAxis } from "@/lib/chart-scale";
 import { formatChartHoverValue, type ChartHoverUnit } from "@/lib/chart-tooltip";
 import { formatNumber, formatShortDate } from "@/lib/format";
@@ -227,14 +234,18 @@ function selectedBand(index: number | null, color: string): Plugin {
       if (!scale || !area) return;
       const labels = chart.data.labels?.length ?? 0;
       if (index >= labels) return;
-      const x = scale.getPixelForTick(index);
-      if (!Number.isFinite(x)) return;
-      const step = labels > 1 ? Math.abs(scale.getPixelForTick(1) - scale.getPixelForTick(0)) : 28;
+      const x = scale.getPixelForValue(index);
+      if (!Number.isFinite(x) || x < area.left || x > area.right) return;
+      const step = labels > 1 ? Math.abs(scale.getPixelForValue(1) - scale.getPixelForValue(0)) : 28;
       const width = Math.max(12, Math.min(step * 0.72, area.width));
+      // The first and last days sit on the plot edge. Keep the column inside it.
+      const left = Math.max(area.left, x - width / 2);
+      const right = Math.min(area.right, x + width / 2);
+      if (right - left < 1) return;
       const ctx = chart.ctx;
       ctx.save();
       ctx.fillStyle = hexAlpha(color, 0.08);
-      ctx.fillRect(x - width / 2, area.top, width, area.bottom - area.top);
+      ctx.fillRect(left, area.top, right - left, area.bottom - area.top);
       ctx.restore();
     },
   };
@@ -711,20 +722,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 tooltip: chartHoverTooltip("kcal"),
               },
             },
-            plugins: [
-              ...(scrollable
-                ? [
-                    scrollWindowYScale("scrollYKcal", count, (from, to) => {
-                      const slice: Array<number | null> = [];
-                      for (let i = from; i <= to; i += 1) {
-                        slice.push(model.kcal[i], model.whoopKcal[i]);
-                      }
-                      return slice;
-                    }, { beginAtZero: true }),
-                  ]
-                : []),
-              selectedBand(model.highlightIndex, accent),
-            ],
+            plugins: [selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "bar",
@@ -772,24 +770,13 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 tooltip: averageTooltip(proteinStat, "g"),
               },
             },
-            plugins: [
-              ...(scrollable
-                ? [
-                    scrollWindowYScale("scrollYProtein", count, (from, to) => {
-                      const slice: Array<number | null> = [];
-                      for (let i = from; i <= to; i += 1) {
-                        slice.push(model.proteinG[i]);
-                      }
-                      return slice;
-                    }, { beginAtZero: true, referenceLines: [model.targets.protein_g] }),
-                  ]
-                : []),
-              ...(single ? [solidRule(model.targets.protein_g)] : []),
-            ],
+            plugins: [...(single ? [solidRule(model.targets.protein_g)] : [])],
         },
       ];
 
       const scrollCleanups: Array<() => void> = [];
+      const windowAxes = scrollable ? dietWindowAxes(model) : [];
+      const opening = latestChartWindow(count, CHART_VISIBLE_DAYS);
 
       const canvases = [weightCanvas, deficitCanvas, caloriesCanvas, proteinCanvas].map(
         (slot) => slot.current,
@@ -806,15 +793,18 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
           // Chart.js otherwise forces border-box, and Safari then collapses the bitmap.
           node.style.boxSizing = "content-box";
           const config = configs[index];
+          const options = {
+            ...config.options,
+            responsive: false,
+            devicePixelRatio: pixelRatio,
+          };
+          const axes = windowAxes[index];
+          if (axes) applyChartWindow(options.scales, opening, axes);
           const chart = new Chart(node, {
             ...config,
-            options: {
-              ...config.options,
-              responsive: false,
-              devicePixelRatio: pixelRatio,
-            },
+            options,
           });
-          if (scrollable) bindPlotScroll(chart, scrollCleanups);
+          if (axes) bindChartRange(chart, axes, scrollCleanups);
           created.push(chart);
         } catch (error) {
           console.error("Chart failed to start:", node.getAttribute("aria-label"), error);
@@ -829,16 +819,8 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
         for (const chart of created) {
           try {
             const parent = chart.canvas.parentElement;
-            const viewport = chart.canvas.closest(".chart-plot-viewport");
             const width = Math.floor(parent?.clientWidth ?? 0);
-            let height = Math.floor(parent?.clientHeight ?? 0);
-            if (
-              scrollable &&
-              viewport instanceof HTMLElement &&
-              viewport.clientHeight > height + 1
-            ) {
-              height = Math.floor(viewport.clientHeight);
-            }
+            const height = Math.floor(parent?.clientHeight ?? 0);
             if (width < 2 || height < 2) {
               waiting = true;
               continue;
@@ -886,8 +868,6 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       });
       for (const chart of created) {
         if (chart.canvas.parentElement) observer.observe(chart.canvas.parentElement);
-        const viewport = chart.canvas.closest(".chart-plot-viewport");
-        if (viewport instanceof HTMLElement) observer.observe(viewport);
         seen.observe(chart.canvas);
       }
       // A hidden tab is display:none, so its canvas is 0×0 until the tab is shown.
@@ -934,6 +914,196 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
   };
 }
 
+type MutableScale = {
+  min?: number;
+  max?: number;
+  ticks?: { stepSize?: number };
+};
+
+type AxisFit = {
+  id: string;
+  series: Array<Array<number | null | undefined>>;
+  beginAtZero?: boolean;
+  referenceLines?: number[];
+};
+
+/** Wider than the dashboard's 800px mobile layout. */
+const CHART_DESKTOP_MQ = "(min-width: 801px)";
+
+function scaleRecord(scales: unknown): Record<string, MutableScale> | null {
+  if (!scales || typeof scales !== "object") return null;
+  return scales as Record<string, MutableScale>;
+}
+
+function applyChartWindow(scales: unknown, win: ChartIndexWindow, axes: AxisFit[]) {
+  const map = scaleRecord(scales);
+  if (!map || win.end < win.start) return;
+  const x = map.x;
+  if (x) {
+    x.min = win.start;
+    x.max = win.end;
+  }
+  for (const axis of axes) {
+    const scale = map[axis.id];
+    if (!scale) continue;
+    const bounds = yBoundsForValues(valuesInWindow(axis.series, win), {
+      beginAtZero: axis.beginAtZero,
+      referenceLines: axis.referenceLines,
+    });
+    if (!bounds) continue;
+    const nice = niceAxisBounds(bounds.min, bounds.max, axis.beginAtZero === true);
+    scale.min = nice.min;
+    scale.max = nice.max;
+    if (!scale.ticks) scale.ticks = {};
+    scale.ticks.stepSize = nice.step;
+  }
+}
+
+function dietWindowAxes(model: DietChartModel): AxisFit[][] {
+  const kcalRef = model.averages.kcalLine;
+  const proteinRef = model.averages.proteinLine;
+  return [
+    [{ id: "y", series: [model.weightKg, model.weightAvg7], referenceLines: [model.goalWeightKg] }],
+    [
+      { id: "y", series: [model.deficitFixed, model.deficitDaily] },
+      { id: "yWhoop", series: [model.deficitWhoop] },
+    ],
+    [
+      {
+        id: "y",
+        series: [model.kcal, model.whoopKcal],
+        beginAtZero: true,
+        referenceLines: kcalRef == null ? [] : [kcalRef],
+      },
+    ],
+    [
+      {
+        id: "y",
+        series: [model.proteinG],
+        beginAtZero: true,
+        referenceLines: [model.targets.protein_g, ...(proteinRef == null ? [] : [proteinRef])],
+      },
+    ],
+  ];
+}
+
+function chartDesktop(): boolean {
+  return window.matchMedia(CHART_DESKTOP_MQ).matches;
+}
+
+function bindChartRange(chart: Chart, axes: AxisFit[], release: Array<() => void>) {
+  const count = chart.data.labels?.length ?? 0;
+  if (count <= CHART_VISIBLE_DAYS) return;
+  const plot = chart.canvas.closest(".chart-plot");
+  const range = plot?.querySelector(".chart-range");
+  const thumb = range?.querySelector(".chart-range-thumb");
+  if (!(range instanceof HTMLElement) || !(thumb instanceof HTMLElement)) return;
+  const maxStart = latestChartWindow(count, CHART_VISIBLE_DAYS).start;
+
+  const place = (start: number) => {
+    const width = range.clientWidth;
+    if (width < 8) return;
+    const natural = width * (Math.min(CHART_VISIBLE_DAYS, count) / count);
+    const thumbWidth = Math.max(18, Math.min(width, natural));
+    const travel = Math.max(1, width - thumbWidth);
+    const ratio = maxStart === 0 ? 1 : start / maxStart;
+    thumb.style.width = `${thumbWidth}px`;
+    thumb.style.right = "auto";
+    thumb.style.left = `${ratio * travel}px`;
+  };
+
+  const publish = (requested: number, drag: boolean) => {
+    const stored = chartIndexWindow(count, requested, CHART_VISIBLE_DAYS);
+    range.dataset.start = String(stored.start);
+    range.setAttribute("aria-valuenow", String(stored.start));
+    const labels = chart.data.labels ?? [];
+    const from = labels[stored.start];
+    const to = labels[stored.end];
+    if (from != null && to != null) range.setAttribute("aria-valuetext", `${from} to ${to}`);
+    const win = chartDesktop() ? stored : latestChartWindow(count, CHART_VISIBLE_DAYS);
+    if (chartDesktop()) place(stored.start);
+    applyChartWindow(chart.config.options?.scales, win, axes);
+    chart.update(drag ? "none" : undefined);
+  };
+
+  place(maxStart);
+
+  let drag: { id: number; x: number; start: number } | null = null;
+
+  const travel = () => {
+    const width = range.clientWidth;
+    const thumbWidth = thumb.getBoundingClientRect().width || 18;
+    return Math.max(1, width - thumbWidth);
+  };
+
+  const onDown = (event: PointerEvent) => {
+    if (!chartDesktop() || event.button !== 0) return;
+    event.preventDefault();
+    range.setPointerCapture(event.pointerId);
+    const current = Number(range.dataset.start ?? maxStart);
+    const thumbRect = thumb.getBoundingClientRect();
+    const onThumb = event.clientX >= thumbRect.left && event.clientX <= thumbRect.right;
+    let origin = current;
+    if (!onThumb) {
+      const rect = range.getBoundingClientRect();
+      const x = event.clientX - rect.left - thumbRect.width / 2;
+      const ratio = Math.min(1, Math.max(0, x / travel()));
+      origin = ratio * maxStart;
+      publish(origin, true);
+    }
+    drag = { id: event.pointerId, x: event.clientX, start: origin };
+  };
+
+  const onMove = (event: PointerEvent) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const delta = ((event.clientX - drag.x) / travel()) * maxStart;
+    publish(drag.start + delta, true);
+  };
+
+  const onUp = (event: PointerEvent) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    drag = null;
+  };
+
+  const onKey = (event: KeyboardEvent) => {
+    if (!chartDesktop()) return;
+    const current = Number(range.dataset.start ?? maxStart);
+    let next = current;
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = current - 1;
+    else if (event.key === "ArrowRight" || event.key === "ArrowUp") next = current + 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = maxStart;
+    else if (event.key === "PageUp") next = current - 7;
+    else if (event.key === "PageDown") next = current + 7;
+    else return;
+    event.preventDefault();
+    publish(next, false);
+  };
+
+  const mq = window.matchMedia(CHART_DESKTOP_MQ);
+  const onMq = () => publish(Number(range.dataset.start ?? maxStart), false);
+  const resize = new ResizeObserver(() => {
+    const stored = Number(range.dataset.start ?? maxStart);
+    if (chartDesktop()) place(chartIndexWindow(count, stored, CHART_VISIBLE_DAYS).start);
+  });
+  resize.observe(range);
+  range.addEventListener("pointerdown", onDown);
+  range.addEventListener("pointermove", onMove);
+  range.addEventListener("pointerup", onUp);
+  range.addEventListener("pointercancel", onUp);
+  range.addEventListener("keydown", onKey);
+  mq.addEventListener("change", onMq);
+  release.push(() => {
+    resize.disconnect();
+    range.removeEventListener("pointerdown", onDown);
+    range.removeEventListener("pointermove", onMove);
+    range.removeEventListener("pointerup", onUp);
+    range.removeEventListener("pointercancel", onUp);
+    range.removeEventListener("keydown", onKey);
+    mq.removeEventListener("change", onMq);
+  });
+}
+
 export function ScrollableChartWrap({
   condensed,
   pointCount,
@@ -943,75 +1113,29 @@ export function ScrollableChartWrap({
   pointCount: number;
   children: React.ReactNode;
 }) {
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const span = condensed ? 1 : Math.max(1, pointCount / CHART_VISIBLE_DAYS);
-
-  useEffect(() => {
-    if (condensed) return;
-    const el = viewportRef.current;
-    if (!el) return;
-    const jump = () => {
-      el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-    };
-    jump();
-    const frame = requestAnimationFrame(jump);
-    return () => cancelAnimationFrame(frame);
-  }, [condensed, pointCount]);
-
-  if (condensed) return <div className="chart-plot">{children}</div>;
-
+  const scrollable = !condensed && pointCount > CHART_VISIBLE_DAYS;
+  const maxStart = Math.max(0, pointCount - CHART_VISIBLE_DAYS);
+  const thumbPct = scrollable ? (CHART_VISIBLE_DAYS / pointCount) * 100 : 100;
   return (
-    <div
-      className="chart-plot chart-plot--scroll"
-      data-can-scroll={pointCount > CHART_VISIBLE_DAYS ? "true" : undefined}
-    >
-      {pointCount > CHART_VISIBLE_DAYS ? <span className="chart-earlier-hint">‹ earlier</span> : null}
-      <div
-        className="chart-plot-viewport"
-        ref={viewportRef}
-        style={{ ["--plot-span" as string]: String(span) }}
-      >
-        {children}
-      </div>
+    <div className="chart-plot">
+      {children}
+      {scrollable ? (
+        <div
+          className="chart-range"
+          role="slider"
+          tabIndex={0}
+          aria-orientation="horizontal"
+          aria-label="Chart days"
+          aria-valuemin={0}
+          aria-valuemax={maxStart}
+          aria-valuenow={maxStart}
+          data-start={String(maxStart)}
+        >
+          <span className="chart-range-thumb" style={{ width: `${thumbPct}%` }} />
+        </div>
+      ) : null}
     </div>
   );
-}
-
-function scrollWindowYScale(
-  id: string,
-  labelCount: number,
-  valuesForIndices: (from: number, to: number) => Array<number | null | undefined>,
-  options: { beginAtZero?: boolean; referenceLines?: number[] } = {},
-): Plugin {
-  return {
-    id,
-    beforeUpdate(chart) {
-      const viewport = chart.canvas.closest(".chart-plot-viewport");
-      if (!(viewport instanceof HTMLElement)) return;
-      if (viewport.scrollWidth <= viewport.clientWidth + 1) return;
-      const area = chart.chartArea;
-      const plotWidth = area?.width ?? viewport.clientWidth;
-      if (plotWidth < 8 || labelCount < 2) return;
-      const dayPx = plotWidth / labelCount;
-      const start = Math.max(0, Math.floor(viewport.scrollLeft / dayPx));
-      const end = Math.min(labelCount - 1, start + CHART_VISIBLE_DAYS);
-      const bounds = yBoundsForValues(valuesForIndices(start, end), options);
-      const y = chart.options.scales?.y;
-      if (!bounds || !y || typeof y !== "object") return;
-      (y as { min?: number; max?: number }).min = bounds.min;
-      (y as { min?: number; max?: number }).max = bounds.max;
-    },
-  };
-}
-
-function bindPlotScroll(chart: Chart, release: Array<() => void>) {
-  const viewport = chart.canvas.closest(".chart-plot-viewport");
-  if (!(viewport instanceof HTMLElement)) return;
-  const onScroll = () => {
-    chart.update("none");
-  };
-  viewport.addEventListener("scroll", onScroll, { passive: true });
-  release.push(() => viewport.removeEventListener("scroll", onScroll));
 }
 
 export function WeightChartTile({
@@ -1382,17 +1506,30 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         },
       };
 
+      const tdeeAxes: AxisFit[] = [
+        {
+          id: "y",
+          series: [maintenanceLine, bandLower, bandUpper, eatenAvg, whoopAvg],
+        },
+      ];
+      const tdeeScrolls = labels.length > CHART_VISIBLE_DAYS;
+      const tdeeCleanups: Array<() => void> = [];
       try {
         canvas.style.boxSizing = "content-box";
+        const options = {
+          ...config.options,
+          responsive: false,
+          animation: false as const,
+          devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+        };
+        if (tdeeScrolls) {
+          applyChartWindow(options.scales, latestChartWindow(labels.length, CHART_VISIBLE_DAYS), tdeeAxes);
+        }
         const chart = new Chart(canvas, {
           ...config,
-          options: {
-            ...config.options,
-            responsive: false,
-            animation: false,
-            devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-          },
+          options,
         });
+        if (tdeeScrolls) bindChartRange(chart, tdeeAxes, tdeeCleanups);
         const paint = (force = false) => {
           const parent = chart.canvas.parentElement;
           const width = Math.floor(parent?.clientWidth ?? 0);
@@ -1412,6 +1549,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         release = () => {
           observer.disconnect();
           document.removeEventListener(DASHBOARD_TAB_EVENT, onTab);
+          for (const fn of tdeeCleanups) fn();
           chart.destroy();
         };
       } catch (error) {
