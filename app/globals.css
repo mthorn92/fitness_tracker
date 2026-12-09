@@ -458,6 +458,25 @@ body {
   background: var(--protein);
 }
 
+.deficit-swatch[data-series="fibre"] {
+  background: var(--fibre);
+}
+
+.chart-kicker--dual,
+.chart-figure--dual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+}
+
+.chart-kicker--dual > span,
+.chart-figure--dual > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .deficit-stat .big {
   margin: 0.15rem 0 0;
   font-size: clamp(0.95rem, 14cqi, 1.25rem);

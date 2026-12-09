@@ -54,6 +54,20 @@ test("a nearby reference line is kept and a far one is left out", () => {
   assert.ok(far.max < 120);
 });
 
+test("beginAtZero keeps the y-axis minimum at zero for bar charts", () => {
+  const bounds = yBoundsForValues([50, 120, 170], { beginAtZero: true });
+  assert.ok(bounds);
+  assert.equal(bounds.min, 0);
+  assert.ok(bounds.max > 170);
+});
+
+test("beginAtZero still honors a target line in range", () => {
+  const bounds = yBoundsForValues([140, 160, 185], { beginAtZero: true, referenceLines: [170] });
+  assert.ok(bounds);
+  assert.equal(bounds.min, 0);
+  assert.ok(bounds.max >= 170);
+});
+
 test("beginAtZero includes zero and still fits values below it", () => {
   const positive = yBoundsForValues([40, 80], { beginAtZero: true });
   assert.equal(positive?.min, 0);
@@ -62,6 +76,12 @@ test("beginAtZero includes zero and still fits values below it", () => {
   const negative = yBoundsForValues([-20, 10], { beginAtZero: true });
   assert.ok((negative?.min ?? 0) < -20);
   assert.ok((negative?.max ?? 0) > 10);
+});
+
+test("fitted scaling can dip below zero for line charts", () => {
+  const bounds = yBoundsForValues([50, 55], {});
+  assert.ok(bounds);
+  assert.ok(bounds.min < 50);
 });
 
 test("an empty window has no y bounds", () => {

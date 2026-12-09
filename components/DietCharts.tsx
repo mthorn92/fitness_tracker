@@ -5,6 +5,9 @@ import { DASHBOARD_TAB_EVENT } from "@/components/dashboard-tab";
 import type { Chart, ChartConfiguration, ChartDataset, Plugin, TooltipItem } from "chart.js";
 import {
   CHART_VISIBLE_DAYS,
+  CHART_X_EDGE_DAYS,
+  chartWindowIndices,
+  chartXEdgePaddingPx,
   formatProteinPerDay,
   type DietChartModel,
 } from "@/lib/chart-range";
@@ -189,6 +192,8 @@ function chartHoverTooltip(
   };
 }
 
+const CHART_LAYOUT_BASE = { top: 8, right: 4, bottom: 0, left: 0 } as const;
+
 function baseOpts(yTitle?: string, beginAtZero = false) {
   const muted = cssVar("--muted", "#6b6964");
   const line = cssVar("--line", "#e4e0d8");
@@ -197,14 +202,14 @@ function baseOpts(yTitle?: string, beginAtZero = false) {
   return {
     responsive: true,
     maintainAspectRatio: false,
-    layout: { padding: { top: 8, right: 4, bottom: 0, left: 0 } },
+    layout: { padding: { ...CHART_LAYOUT_BASE } },
     interaction: { mode: "index" as const, intersect: false },
     plugins: {
       legend: { display: true, position: "bottom" as const },
       ...(unit ? { tooltip: chartHoverTooltip(unit) } : {}),
     },
     scales: {
-      x: { grid: { display: false }, ticks, border: { display: false } },
+      x: { offset: true, grid: { display: false }, ticks, border: { display: false } },
       y: {
         grid: { color: line, drawTicks: false },
         ticks,
@@ -307,8 +312,34 @@ function targetScale(
   };
 }
 
-function averageTooltip(stat: string | null, unit: ChartHoverUnit) {
-  return chartHoverTooltip(unit, stat);
+/** One day of horizontal breathing room at each end of the category axis. */
+function xEdgeGapPlugin(labelCount: number): Plugin {
+  return {
+    id: "xEdgeGap",
+    beforeUpdate(chart) {
+      if (labelCount < 1) return;
+      const gap = chartXEdgePaddingPx(chart.width, labelCount) * CHART_X_EDGE_DAYS;
+      const layout = chart.options.layout ?? {};
+      const rawPad = layout.padding;
+      const prior: { top?: number; right?: number; bottom?: number; left?: number } =
+        typeof rawPad === "number"
+          ? { top: rawPad, right: rawPad, bottom: rawPad, left: rawPad }
+          : typeof rawPad === "object" && rawPad != null && !Array.isArray(rawPad)
+            ? (rawPad as { top?: number; right?: number; bottom?: number; left?: number })
+            : {};
+      chart.options.layout = {
+        ...layout,
+        padding: {
+          top: prior.top ?? CHART_LAYOUT_BASE.top,
+          right: (prior.right ?? CHART_LAYOUT_BASE.right) + gap,
+          bottom: prior.bottom ?? CHART_LAYOUT_BASE.bottom,
+          left: (prior.left ?? CHART_LAYOUT_BASE.left) + gap,
+        },
+      };
+      const x = chart.options.scales?.x;
+      if (x && typeof x === "object") (x as { offset?: boolean }).offset = true;
+    },
+  };
 }
 
 /** Solid average line with a short label at the right end, plus dashed rules for a one-point chart. */
@@ -401,6 +432,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const whoop = cssVar("--whoop", "#5c6e8a");
       const eaten = cssVar("--eaten", "#6b3fa0");
       const proteinColor = cssVar("--protein", "#b8861f");
+      const fibreColor = cssVar("--fibre", "#6b8a3d");
       const fixedColor = cssVar("--fixed", "#c16a2d");
       const maint = cssVar("--maint", "#8a1868");
       const barUnder = cssVar("--bar-under", "#bed6c8");
@@ -416,6 +448,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const scrollable = !condensed && count > CHART_VISIBLE_DAYS;
       const single = count < 2;
       const proteinStat = formatProteinPerDay(model.averages.proteinPerDay);
+      const edgeGap = xEdgeGapPlugin(count);
       const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal));
       const weightOpts = baseOpts("kg");
       const weightBounds = weightYBounds([...model.weightKg, ...model.weightAvg7, model.goalWeightKg]);
@@ -547,10 +580,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
               },
             },
-            plugins: [
-              ...(single ? [solidRule(model.goalWeightKg)] : []),
-              selectedBand(model.highlightIndex, accent),
-            ],
+            plugins: [edgeGap, ...(single ? [solidRule(model.goalWeightKg)] : []), selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "line",
@@ -625,7 +655,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
               },
             },
-            plugins: [selectedBand(model.highlightIndex, accent)],
+            plugins: [edgeGap, selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "bar",
@@ -722,7 +752,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 tooltip: chartHoverTooltip("kcal"),
               },
             },
-            plugins: [selectedBand(model.highlightIndex, accent)],
+            plugins: [edgeGap, selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "bar",
@@ -733,12 +763,24 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   ? [
                       {
                         type: "bar",
-                        label: "Daily",
+                        label: "Protein",
                         data: series(model.proteinG),
                         backgroundColor: proteinColor,
                         borderWidth: 0,
                         borderRadius: 3,
                         order: 4,
+                        yAxisID: "y",
+                        pointStyle: "rect",
+                      } as ChartDataset,
+                      {
+                        type: "bar",
+                        label: "Fibre",
+                        data: series(model.fibreG),
+                        backgroundColor: fibreColor,
+                        borderWidth: 0,
+                        borderRadius: 3,
+                        order: 4,
+                        yAxisID: "yFibre",
                         pointStyle: "rect",
                       } as ChartDataset,
                     ]
@@ -753,24 +795,55 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               ],
             },
             options: {
-              ...targetScale(
-                "g",
-                model.targets.protein_g,
-                [...model.proteinG, model.averages.proteinLine],
-                false,
-                proteinAxis,
-              ),
+              ...(() => {
+                const proteinOpts = targetScale(
+                  "g",
+                  model.targets.protein_g,
+                  [...model.proteinG, model.averages.proteinLine],
+                  false,
+                  proteinAxis,
+                );
+                const fibreBounds = yBoundsForValues(series(model.fibreG), { beginAtZero: true });
+                const fibreMax = fibreBounds?.max ?? 40;
+                return {
+                  ...proteinOpts,
+                  scales: {
+                    ...proteinOpts.scales,
+                    yFibre: {
+                      position: "right" as const,
+                      min: 0,
+                      max: fibreMax,
+                      grid: { drawOnChartArea: false, drawTicks: false },
+                      ticks: {
+                        padding: 6,
+                        maxRotation: 0 as const,
+                        autoSkip: true,
+                        maxTicksLimit: 6,
+                        color: fibreColor,
+                        callback(value: string | number) {
+                          const number = Number(value);
+                          if (!Number.isFinite(number)) return "";
+                          return Math.round(number).toLocaleString("en-AU");
+                        },
+                      },
+                      border: { display: false },
+                      title: { display: true, text: "g", color: fibreColor },
+                    },
+                  },
+                };
+              })(),
               animation: scrollable ? { duration: 220 } : false,
               plugins: {
                 legend: seriesLegend({
-                  Daily: 0,
-                  Average: 1,
-                  [`${model.targets.protein_g.toLocaleString("en-AU")} g`]: 2,
+                  Protein: 0,
+                  Fibre: 1,
+                  Average: 2,
+                  [`${model.targets.protein_g.toLocaleString("en-AU")} g`]: 3,
                 }),
-                tooltip: averageTooltip(proteinStat, "g"),
+                tooltip: chartHoverTooltip("g", proteinStat),
               },
             },
-            plugins: [...(single ? [solidRule(model.targets.protein_g)] : [])],
+            plugins: [edgeGap, ...(single ? [solidRule(model.targets.protein_g)] : [])],
         },
       ];
 
@@ -799,7 +872,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             devicePixelRatio: pixelRatio,
           };
           const axes = windowAxes[index];
-          if (axes) applyChartWindow(options.scales, opening, axes);
+          if (axes) applyChartWindow(options.scales, opening, axes, count);
           const chart = new Chart(node, {
             ...config,
             options,
@@ -935,13 +1008,19 @@ function scaleRecord(scales: unknown): Record<string, MutableScale> | null {
   return scales as Record<string, MutableScale>;
 }
 
-function applyChartWindow(scales: unknown, win: ChartIndexWindow, axes: AxisFit[]) {
+function applyChartWindow(
+  scales: unknown,
+  win: ChartIndexWindow,
+  axes: AxisFit[],
+  labelCount: number,
+) {
   const map = scaleRecord(scales);
   if (!map || win.end < win.start) return;
   const x = map.x;
   if (x) {
-    x.min = win.start;
-    x.max = win.end;
+    const padded = chartWindowIndices(win.start, win.end, labelCount);
+    x.min = padded.start;
+    x.max = padded.end;
   }
   for (const axis of axes) {
     const scale = map[axis.id];
@@ -983,6 +1062,7 @@ function dietWindowAxes(model: DietChartModel): AxisFit[][] {
         beginAtZero: true,
         referenceLines: [model.targets.protein_g, ...(proteinRef == null ? [] : [proteinRef])],
       },
+      { id: "yFibre", series: [model.fibreG], beginAtZero: true },
     ],
   ];
 }
@@ -1022,7 +1102,7 @@ function bindChartRange(chart: Chart, axes: AxisFit[], release: Array<() => void
     if (from != null && to != null) range.setAttribute("aria-valuetext", `${from} to ${to}`);
     const win = chartDesktop() ? stored : latestChartWindow(count, CHART_VISIBLE_DAYS);
     if (chartDesktop()) place(stored.start);
-    applyChartWindow(chart.config.options?.scales, win, axes);
+    applyChartWindow(chart.config.options?.scales, win, axes, count);
     chart.update(drag ? "none" : undefined);
   };
 
@@ -1261,26 +1341,37 @@ export function ProteinChartTile({
   focusDate: string;
 }) {
   const proteinDaily = data.targets.protein_g.toLocaleString("en-AU");
-  const avg = model.averages.proteinPerDay;
-  const avgRounded = avg == null ? null : Math.round(avg);
+  const proteinAvg = model.averages.proteinPerDay;
+  const fibreAvg = model.averages.fibrePerDay;
+  const proteinRounded = proteinAvg == null ? null : Math.round(proteinAvg);
+  const fibreRounded = fibreAvg == null ? null : Math.round(fibreAvg);
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="protein">
-      <h2>Protein</h2>
-      <p className="chart-kicker">
-        <span className="deficit-swatch" data-series="protein" aria-hidden="true" />
-        Avg protein
+      <h2>Protein &amp; fibre</h2>
+      <p className="chart-kicker chart-kicker--dual">
+        <span>
+          <span className="deficit-swatch" data-series="protein" aria-hidden="true" />
+          Avg protein
+        </span>
+        <span>
+          <span className="deficit-swatch" data-series="fibre" aria-hidden="true" />
+          Avg fibre
+        </span>
       </p>
-      <p className="chart-figure">{avgRounded == null ? "—" : `${formatNumber(avgRounded)} g/day`}</p>
-      <p className="chart-sub">Target {proteinDaily} g</p>
+      <p className="chart-figure chart-figure--dual">
+        <span>{proteinRounded == null ? "—" : `${formatNumber(proteinRounded)} g/day`}</span>
+        <span>{fibreRounded == null ? "—" : `${formatNumber(fibreRounded)} g/day`}</span>
+      </p>
+      <p className="chart-sub">Protein target {proteinDaily} g</p>
       <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
         <div className="chart-wrap">
-          <canvas ref={proteinRef} aria-label="Protein chart" />
+          <canvas ref={proteinRef} aria-label="Protein and fibre chart" />
         </div>
       </ScrollableChartWrap>
       <p className="note">
         {model.condensed
-          ? `Average protein vs the ${proteinDaily} g target. The solid line averages completed days.`
-          : `Daily protein vs the ${proteinDaily} g target. The solid line averages completed days.${model.openToday ? " Today is in progress." : ""}`}
+          ? `Average protein vs the ${proteinDaily} g target. Fibre uses the right axis in the same green as today’s card.`
+          : `Daily protein and fibre (right axis). Protein target is the solid guide.${model.openToday ? " Today is in progress." : ""}`}
       </p>
     </section>
   );
@@ -1523,7 +1614,12 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         };
         if (tdeeScrolls) {
-          applyChartWindow(options.scales, latestChartWindow(labels.length, CHART_VISIBLE_DAYS), tdeeAxes);
+          applyChartWindow(
+            options.scales,
+            latestChartWindow(labels.length, CHART_VISIBLE_DAYS),
+            tdeeAxes,
+            labels.length,
+          );
         }
         const chart = new Chart(canvas, {
           ...config,

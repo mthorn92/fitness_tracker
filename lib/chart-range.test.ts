@@ -6,9 +6,15 @@ import {
   buildDietChartModel,
   isOpenToday,
   chartRangeStart,
+  chartLatestWindowIndices,
+  chartPaddedLatestWindow,
+  chartWindowIndices,
+  chartXEdgePaddingPx,
   formatKcalPerDay,
+  formatFibrePerDay,
   formatProteinPerDay,
   formatWaterPerDay,
+  loggedFibre,
   formatWeekStartLabel,
   isWeeklyChartRange,
   meanOfLogged,
@@ -298,7 +304,31 @@ test("weekly totals keep today's food and drop an open WHOOP burn", () => {
 test("average stat lines stay per day", () => {
   assert.equal(formatKcalPerDay(1842.4), "Avg 1,842 kcal/day");
   assert.equal(formatProteinPerDay(150.6), "Avg 151 g/day");
+  assert.equal(formatFibrePerDay(18.2), "Avg 18 g/day");
   assert.equal(formatWaterPerDay(2.55), "Avg 2.6 L/day");
   assert.equal(formatKcalPerDay(null), null);
   assert.equal(formatWaterPerDay(null), null);
+});
+
+test("chart window indices pad one day on each side", () => {
+  assert.deepEqual(chartWindowIndices(5, 10, 20), { start: 4, end: 11 });
+  assert.deepEqual(chartWindowIndices(0, 2, 3), { start: 0, end: 2 });
+  assert.deepEqual(chartWindowIndices(8, 9, 10), { start: 7, end: 9 });
+});
+
+test("latest window padding stays inside the series", () => {
+  assert.deepEqual(chartLatestWindowIndices(10), { start: 0, end: 9 });
+  assert.deepEqual(chartLatestWindowIndices(40), { start: 12, end: 39 });
+  assert.deepEqual(chartPaddedLatestWindow(40), { start: 11, end: 39 });
+});
+
+test("x edge padding is one category width", () => {
+  assert.equal(chartXEdgePaddingPx(280, 28), 10);
+  assert.equal(chartXEdgePaddingPx(0, 10), 0);
+});
+
+test("logged fibre follows food days and treats missing as zero", () => {
+  assert.equal(loggedFibre({ kcal: null, fibre_g: 12 }), null);
+  assert.equal(loggedFibre({ kcal: 2000, fibre_g: 12 }), 12);
+  assert.equal(loggedFibre({ kcal: 2000, fibre_g: undefined }), 0);
 });

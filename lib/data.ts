@@ -52,14 +52,11 @@ import type {
   WorkoutView,
 } from "@/lib/types";
 
-export const FIBRE_TARGET_G = 30;
-
 const DEFAULT_TARGETS = {
   calories_kcal: 2000,
   protein_g: 170,
   carbs_g: 185,
   fat_g: 65,
-  fibre_g: FIBRE_TARGET_G,
   water_l: 3,
 } as const;
 const PERSONAL_NEEDED_DAYS = 14;
@@ -453,8 +450,8 @@ export function buildDietDashboardView(
     protein_g: data.targets.protein_g || DEFAULT_TARGETS.protein_g,
     carbs_g: data.targets.carbs_g || DEFAULT_TARGETS.carbs_g,
     fat_g: data.targets.fat_g || DEFAULT_TARGETS.fat_g,
-    fibre_g: FIBRE_TARGET_G,
     water_l: data.targets.water_l || DEFAULT_TARGETS.water_l,
+    fibre_g: 0,
   };
 
   const candidateDates = [
