@@ -52,11 +52,14 @@ import type {
   WorkoutView,
 } from "@/lib/types";
 
+export const FIBRE_TARGET_G = 30;
+
 const DEFAULT_TARGETS = {
   calories_kcal: 2000,
   protein_g: 170,
   carbs_g: 185,
   fat_g: 65,
+  fibre_g: FIBRE_TARGET_G,
   water_l: 3,
 } as const;
 const PERSONAL_NEEDED_DAYS = 14;
@@ -99,6 +102,14 @@ function sumFoods(foods: FoodItem[]) {
     }),
     { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 },
   );
+}
+
+/** Sum food fibre for a day; missing per-food values count as zero. */
+export function sumDayFibreG(foods: readonly FoodItem[]): number {
+  return foods.reduce((sum, food) => {
+    const fibre = food.fibre_g;
+    return sum + (fibre != null && Number.isFinite(fibre) ? fibre : 0);
+  }, 0);
 }
 
 function dataDateRange(data: FitnessSnapshot): { min: string; max: string } {
@@ -286,6 +297,7 @@ export async function getSavedMeals(): Promise<SavedMealView[]> {
     protein_g: meal.protein_g,
     carbs_g: meal.carbs_g,
     fat_g: meal.fat_g,
+    fibre_g: meal.fibre_g ?? null,
   }));
 }
 
@@ -302,7 +314,7 @@ function dayFoodKcal(day: DayLog | undefined, date: string, today: string): numb
 }
 
 function countedMacros(day: DayLog | undefined, date: string, today: string) {
-  const empty = { kcal: null as number | null, protein_g: 0, carbs_g: 0, fat_g: 0, water_l: 0 };
+  const empty = { kcal: null as number | null, protein_g: 0, carbs_g: 0, fat_g: 0, fibre_g: 0, water_l: 0 };
   if (!day) return empty;
   const water_l = day.water_l || day.water_entries.reduce((sum, entry) => sum + entry.litres, 0);
   const foods = day.foods.filter((food) => !isPlannedFood(food, date, today));
@@ -310,12 +322,19 @@ function countedMacros(day: DayLog | undefined, date: string, today: string) {
     return { ...empty, water_l };
   }
   const eaten = sumFoods(foods);
-  return { kcal: eaten.kcal, protein_g: eaten.protein_g, carbs_g: eaten.carbs_g, fat_g: eaten.fat_g, water_l };
+  return {
+    kcal: eaten.kcal,
+    protein_g: eaten.protein_g,
+    carbs_g: eaten.carbs_g,
+    fat_g: eaten.fat_g,
+    fibre_g: sumDayFibreG(foods),
+    water_l,
+  };
 }
 
 /** Everything logged on the selected day, including a plan, for the rings and the food list. */
 function displayMacros(day: DayLog | undefined) {
-  if (!day) return { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0, water_l: 0 };
+  if (!day) return { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fibre_g: 0, water_l: 0 };
   const foods = day.foods.filter((food) => !food.id?.startsWith("agg:"));
   const eaten = sumFoods(foods.length > 0 ? foods : day.foods);
   const water_l = day.water_l || day.water_entries.reduce((sum, entry) => sum + entry.litres, 0);
@@ -324,6 +343,7 @@ function displayMacros(day: DayLog | undefined) {
     protein_g: eaten.protein_g,
     carbs_g: eaten.carbs_g,
     fat_g: eaten.fat_g,
+    fibre_g: sumDayFibreG(foods.length > 0 ? foods : day.foods),
     water_l,
   };
 }
@@ -433,6 +453,7 @@ export function buildDietDashboardView(
     protein_g: data.targets.protein_g || DEFAULT_TARGETS.protein_g,
     carbs_g: data.targets.carbs_g || DEFAULT_TARGETS.carbs_g,
     fat_g: data.targets.fat_g || DEFAULT_TARGETS.fat_g,
+    fibre_g: FIBRE_TARGET_G,
     water_l: data.targets.water_l || DEFAULT_TARGETS.water_l,
   };
 
@@ -494,6 +515,7 @@ export function buildDietDashboardView(
       protein_g: macros.protein_g,
       carbs_g: macros.carbs_g,
       fat_g: macros.fat_g,
+      fibre_g: macros.fibre_g,
       water_l: macros.water_l,
       whoop_burn_kcal: whoopBurnForDate(data, iso),
       cycle_closed: closed,
@@ -549,6 +571,7 @@ export function buildDietDashboardView(
     protein_g: shown.protein_g,
     carbs_g: shown.carbs_g,
     fat_g: shown.fat_g,
+    fibre_g: shown.fibre_g,
     water_l: shown.water_l,
     whoop_burn_kcal: chartRow?.whoop_burn_kcal ?? whoopBurnForDate(data, selected),
     cycle_closed: chartRow?.cycle_closed ?? cycleClosedForDate(data, selected),

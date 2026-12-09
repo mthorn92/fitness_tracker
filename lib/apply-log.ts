@@ -65,6 +65,7 @@ type SavedMealRow = {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  fibre_g: number | null;
 };
 
 export async function upsertDayNote(date: string, notes: string | null): Promise<void> {
@@ -165,7 +166,7 @@ export async function applyDayLog(write: DayWrite): Promise<DayWriteResult> {
 
 async function loadSavedMeals(): Promise<Map<string, SavedMealRow>> {
   const rows = await sql<SavedMealRow>(
-    "select name, kcal, protein_g, carbs_g, fat_g from saved_meals",
+    "select name, kcal, protein_g, carbs_g, fat_g, fibre_g from saved_meals",
   );
   const meals = new Map<string, SavedMealRow>();
   for (const row of rows) meals.set(row.name.toLowerCase(), row);
@@ -183,5 +184,11 @@ function fillSavedMeal(food: FoodInput, meals: Map<string, SavedMealRow>): FoodI
     protein_g: food.protein_g || meal.protein_g,
     carbs_g: food.carbs_g || meal.carbs_g,
     fat_g: food.fat_g || meal.fat_g,
+    fibre_g:
+      food.fibre_g != null
+        ? food.fibre_g
+        : meal.fibre_g != null
+          ? meal.fibre_g
+          : undefined,
   };
 }
