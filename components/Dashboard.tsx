@@ -33,7 +33,7 @@ import type { RunScore } from "@/lib/run-tile";
 import type { StravaWorkoutsModel } from "@/lib/strava-workouts";
 import {
   buildDietChartModel,
-  isChartRange,
+  coerceChartRange,
   normalizeChartRange,
   type ChartRangeId,
 } from "@/lib/chart-range";
@@ -95,8 +95,7 @@ function emitTab() {
 
 function readStoredRange(): ChartRangeId | null {
   try {
-    const stored = localStorage.getItem(RANGE_STORAGE_KEY);
-    return isChartRange(stored) ? normalizeChartRange(stored) : null;
+    return coerceChartRange(localStorage.getItem(RANGE_STORAGE_KEY));
   } catch {
     return null;
   }
@@ -136,8 +135,8 @@ function emitRange() {
 }
 
 function currentRange(fallback: ChartRangeId): ChartRangeId {
-  const fromUrl = new URLSearchParams(window.location.search).get("range");
-  if (isChartRange(fromUrl)) return normalizeChartRange(fromUrl);
+  const fromUrl = coerceChartRange(new URLSearchParams(window.location.search).get("range"));
+  if (fromUrl) return fromUrl;
   return readStoredRange() ?? normalizeChartRange(fallback);
 }
 
@@ -186,7 +185,7 @@ export function Dashboard({
     const built = buildDietChartModel({
       days: data.days,
       weightRolling7: data.weight_rolling7,
-      range: "14d",
+      range,
       targets: data.targets,
       goalWeightKg: data.goal_weight_kg,
       today,
@@ -196,7 +195,7 @@ export function Dashboard({
     const phaseKcal = data.phase_board?.average?.averageKcal;
     if (phaseKcal == null || !Number.isFinite(phaseKcal)) return built;
     return { ...built, averages: { ...built.averages, kcalLine: phaseKcal } };
-  }, [data, today]);
+  }, [data, range, today]);
   const charts = useDietCharts(model);
 
   useEffect(() => {
@@ -238,8 +237,8 @@ export function Dashboard({
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get("range");
-    if (isChartRange(fromUrl)) {
-      const normalized = normalizeChartRange(fromUrl);
+    const normalized = coerceChartRange(fromUrl);
+    if (normalized) {
       writeStoredRange(normalized);
       if (normalized !== fromUrl) {
         params.set("range", normalized);
@@ -365,7 +364,7 @@ export function Dashboard({
         today={today}
         focusDate={data.today.date}
       />
-      <ObservedTdeeTile data={data} today={today} />
+      <ObservedTdeeTile data={data} today={today} range={range} />
       {selectedWeek ? (
         <>
           <ExerciseToday board={board} week={selectedWeek} onWeek={(week) => setWeekChoice((current) => ({ ...current, week }))} />

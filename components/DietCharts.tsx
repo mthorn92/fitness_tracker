@@ -4,21 +4,17 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { DASHBOARD_TAB_EVENT } from "@/components/dashboard-tab";
 import type { Chart, ChartConfiguration, ChartDataset, Plugin, TooltipItem } from "chart.js";
 import {
-  CHART_VISIBLE_DAYS,
   CHART_X_EDGE_DAYS,
-  chartWindowIndices,
+  chartTickStep,
   chartXEdgePaddingPx,
+  formatChartTickLabel,
+  formatDayMonLabel,
   formatProteinPerDay,
+  chartPeriodStartDate,
+  type ChartRangeId,
   type DietChartModel,
 } from "@/lib/chart-range";
-import {
-  chartIndexWindow,
-  latestChartWindow,
-  niceAxisBounds,
-  valuesInWindow,
-  yBoundsForValues,
-  type ChartIndexWindow,
-} from "@/lib/chart-visible-scale";
+import { niceAxisBounds, yBoundsForValues } from "@/lib/chart-visible-scale";
 import { proteinAxis, targetAxis } from "@/lib/chart-scale";
 import { formatChartHoverValue, type ChartHoverUnit } from "@/lib/chart-tooltip";
 import { formatNumber, formatShortDate } from "@/lib/format";
@@ -312,28 +308,69 @@ function targetScale(
   };
 }
 
+function dayTickCallback(dates: string[], labels: string[], range: ChartRangeId) {
+  const count = Math.max(dates.length, labels.length);
+  const step = chartTickStep(range, count);
+  return (value: string | number) => {
+    const index = typeof value === "number" ? value : Number(value);
+    const iso = dates[index];
+    const text = iso ? formatDayMonLabel(iso) : (labels[index] ?? "");
+    return formatChartTickLabel(index, count, step, text);
+  };
+}
+
+/** A fitted range that is only a few units wide is a flat series. Keep a readable kcal scale. */
+function axisOrFallback(
+  fit: { min: number; max: number; step: number } | null,
+  fallback: { min: number; max: number; step: number },
+) {
+  if (!fit || !(fit.max > fit.min) || fit.max - fit.min < 10) return fallback;
+  return fit;
+}
+
+function yFit(
+  rows: Array<Array<number | null | undefined>>,
+  beginAtZero: boolean,
+  referenceLines: number[] = [],
+) {
+  const bounds = yBoundsForValues(rows.flat(), { beginAtZero, referenceLines });
+  if (!bounds) return null;
+  const nice = niceAxisBounds(bounds.min, bounds.max, beginAtZero);
+  if (!Number.isFinite(nice.min) || !Number.isFinite(nice.max) || !(nice.max > nice.min)) return null;
+  return nice;
+}
+
 /** One day of horizontal breathing room at each end of the category axis. */
 function xEdgeGapPlugin(labelCount: number): Plugin {
+  let base: { top: number; right: number; bottom: number; left: number } | null = null;
   return {
     id: "xEdgeGap",
     beforeUpdate(chart) {
       if (labelCount < 1) return;
       const gap = chartXEdgePaddingPx(chart.width, labelCount) * CHART_X_EDGE_DAYS;
       const layout = chart.options.layout ?? {};
-      const rawPad = layout.padding;
-      const prior: { top?: number; right?: number; bottom?: number; left?: number } =
-        typeof rawPad === "number"
-          ? { top: rawPad, right: rawPad, bottom: rawPad, left: rawPad }
-          : typeof rawPad === "object" && rawPad != null && !Array.isArray(rawPad)
-            ? (rawPad as { top?: number; right?: number; bottom?: number; left?: number })
-            : {};
+      if (!base) {
+        const rawPad = layout.padding;
+        const prior: { top?: number; right?: number; bottom?: number; left?: number } =
+          typeof rawPad === "number"
+            ? { top: rawPad, right: rawPad, bottom: rawPad, left: rawPad }
+            : typeof rawPad === "object" && rawPad != null && !Array.isArray(rawPad)
+              ? (rawPad as { top?: number; right?: number; bottom?: number; left?: number })
+              : {};
+        base = {
+          top: prior.top ?? CHART_LAYOUT_BASE.top,
+          right: prior.right ?? CHART_LAYOUT_BASE.right,
+          bottom: prior.bottom ?? CHART_LAYOUT_BASE.bottom,
+          left: prior.left ?? CHART_LAYOUT_BASE.left,
+        };
+      }
       chart.options.layout = {
         ...layout,
         padding: {
-          top: prior.top ?? CHART_LAYOUT_BASE.top,
-          right: (prior.right ?? CHART_LAYOUT_BASE.right) + gap,
-          bottom: prior.bottom ?? CHART_LAYOUT_BASE.bottom,
-          left: (prior.left ?? CHART_LAYOUT_BASE.left) + gap,
+          top: base.top,
+          right: base.right + gap,
+          bottom: base.bottom,
+          left: base.left + gap,
         },
       };
       const x = chart.options.scales?.x;
@@ -444,15 +481,36 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const labels = model.labels;
       const series = (values: unknown[]) => values.map(chartPoint);
       const count = labels.length;
-      const condensed = model.condensed;
-      const scrollable = !condensed && count > CHART_VISIBLE_DAYS;
       const single = count < 2;
       const proteinStat = formatProteinPerDay(model.averages.proteinPerDay);
       const edgeGap = xEdgeGapPlugin(count);
       const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal));
       const weightOpts = baseOpts("kg");
       const weightBounds = weightYBounds([...model.weightKg, ...model.weightAvg7, model.goalWeightKg]);
-      const deficitOpts = baseOpts("kcal", true);
+      const weightSeries = [series(model.weightKg), series(model.weightAvg7)];
+      const weightFit = yFit(weightSeries, false, [model.goalWeightKg]);
+      const deficitLeftFit = axisOrFallback(
+        yFit([series(model.deficitFixed), series(model.deficitDaily)], false),
+        { min: 0, max: 5000, step: 1000 },
+      );
+      const deficitRightFit = axisOrFallback(
+        yFit([series(model.deficitWhoop)], false),
+        { min: 0, max: 5000, step: 1000 },
+      );
+      const calorieFit = yFit(
+        [series(model.kcal), series(model.whoopKcal)],
+        true,
+        model.averages.kcalLine == null ? [] : [model.averages.kcalLine],
+      );
+      const fibreFit = yFit([series(model.fibreG)], true);
+      const deficitOpts = baseOpts("kcal");
+      const xTicks = {
+        padding: 6,
+        autoSkip: false as const,
+        maxRotation: 0 as const,
+        minRotation: 0 as const,
+        callback: dayTickCallback(model.dates, labels, model.range),
+      };
 
       Chart.defaults.font.family =
         '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
@@ -512,21 +570,17 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             data: {
               labels,
               datasets: [
-                ...(!condensed
-                  ? [
-                      {
-                        label: "Daily",
-                        data: series(model.weightKg),
-                        borderColor: "transparent",
-                        backgroundColor: hexAlpha(ink, 0.35),
-                        pointRadius: 4,
-                        pointHoverRadius: 5,
-                        pointBorderWidth: 0,
-                        showLine: false,
-                        order: 2,
-                      },
-                    ]
-                  : []),
+                {
+                  label: "Daily",
+                  data: series(model.weightKg),
+                  borderColor: "transparent",
+                  backgroundColor: hexAlpha(ink, 0.35),
+                  pointRadius: 4,
+                  pointHoverRadius: 5,
+                  pointBorderWidth: 0,
+                  showLine: false,
+                  order: 2,
+                },
                 {
                   label: "7-day avg",
                   data: series(model.weightAvg7),
@@ -555,7 +609,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             },
             options: {
               ...weightOpts,
-              animation: scrollable ? { duration: 220 } : false,
+              animation: false,
               plugins: {
                 ...weightOpts.plugins,
                 legend: {
@@ -566,14 +620,16 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               },
               scales: {
                 ...weightOpts.scales,
+                x: { ...weightOpts.scales.x, offset: true, ticks: xTicks },
                 y: {
                   ...weightOpts.scales.y,
-                  min: weightBounds.min,
-                  max: weightBounds.max,
+                  min: weightFit?.min ?? weightBounds.min,
+                  max: weightFit?.max ?? weightBounds.max,
                   ticks: {
                     ...weightOpts.scales.y.ticks,
-                    stepSize: 5,
+                    stepSize: weightFit?.step ?? 5,
                     autoSkip: false,
+                    maxRotation: 0,
                     maxTicksLimit: 12,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
@@ -597,7 +653,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             },
             options: {
               ...deficitOpts,
-              animation: scrollable ? { duration: 220 } : false,
+              animation: false,
               plugins: {
                 legend: {
                   display: true,
@@ -624,14 +680,16 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               },
               scales: {
                 ...deficitOpts.scales,
+                x: { ...deficitOpts.scales.x, offset: true, ticks: xTicks },
                 y: {
                   ...deficitOpts.scales.y,
-                  min: 0,
-                  max: 20000,
+                  min: deficitLeftFit.min,
+                  max: deficitLeftFit.max,
                   ticks: {
                     ...deficitOpts.scales.y.ticks,
-                    stepSize: 5000,
+                    stepSize: deficitLeftFit.step,
                     autoSkip: false,
+                    maxRotation: 0,
                     color: muted,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
@@ -639,14 +697,15 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
                 yWhoop: {
                   position: "right" as const,
-                  min: 0,
-                  max: 5000,
+                  min: deficitRightFit.min,
+                  max: deficitRightFit.max,
                   grid: { drawOnChartArea: false, drawTicks: false },
                   ticks: {
                     padding: 6,
                     maxRotation: 0 as const,
+                    minRotation: 0 as const,
                     autoSkip: false,
-                    stepSize: 1250,
+                    stepSize: deficitRightFit.step,
                     color: whoop,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
@@ -662,43 +721,39 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             data: {
               labels,
               datasets: [
-                ...(!condensed
-                  ? [
-                      {
-                        type: "bar",
-                        label: "Under",
-                        data: burnBars.under,
-                        backgroundColor: barUnder,
-                        borderWidth: 0,
-                        borderRadius: 3,
-                        grouped: false,
-                        order: 5,
-                        pointStyle: "rect",
-                      } as ChartDataset,
-                      {
-                        type: "bar",
-                        label: "Over",
-                        data: burnBars.over,
-                        backgroundColor: barOver,
-                        borderWidth: 0,
-                        borderRadius: 3,
-                        grouped: false,
-                        order: 5,
-                        pointStyle: "rect",
-                      } as ChartDataset,
-                      {
-                        type: "bar",
-                        label: "No WHOOP",
-                        data: burnBars.missing,
-                        backgroundColor: barMissing,
-                        borderWidth: 0,
-                        borderRadius: 3,
-                        grouped: false,
-                        order: 5,
-                        pointStyle: "rect",
-                      } as ChartDataset,
-                    ]
-                  : []),
+                {
+                  type: "bar",
+                  label: "Under",
+                  data: burnBars.under,
+                  backgroundColor: barUnder,
+                  borderWidth: 0,
+                  borderRadius: 3,
+                  grouped: false,
+                  order: 5,
+                  pointStyle: "rect",
+                } as ChartDataset,
+                {
+                  type: "bar",
+                  label: "Over",
+                  data: burnBars.over,
+                  backgroundColor: barOver,
+                  borderWidth: 0,
+                  borderRadius: 3,
+                  grouped: false,
+                  order: 5,
+                  pointStyle: "rect",
+                } as ChartDataset,
+                {
+                  type: "bar",
+                  label: "No WHOOP",
+                  data: burnBars.missing,
+                  backgroundColor: barMissing,
+                  borderWidth: 0,
+                  borderRadius: 3,
+                  grouped: false,
+                  order: 5,
+                  pointStyle: "rect",
+                } as ChartDataset,
                 {
                   type: "line",
                   label: "WHOOP burn",
@@ -706,7 +761,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   borderColor: whoop,
                   backgroundColor: whoop,
                   borderWidth: 2.4,
-                  pointRadius: condensed ? 0 : 3,
+                  pointRadius: 3,
                   pointHoverRadius: 4,
                   pointBorderWidth: 1,
                   pointBorderColor: whoop,
@@ -736,22 +791,40 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   : []),
               ],
             },
-            options: {
-              ...baseOpts("kcal", true),
-              animation: scrollable ? { duration: 220 } : false,
-              plugins: {
-                legend: seriesLegend(
-                  {
-                    Under: 0,
-                    Over: 1,
-                    "WHOOP burn": 2,
-                    "Avg eaten": 3,
+            options: (() => {
+              const calorieOpts = baseOpts("kcal", true);
+              return {
+                ...calorieOpts,
+                animation: false as const,
+                plugins: {
+                  legend: seriesLegend(
+                    {
+                      Under: 0,
+                      Over: 1,
+                      "WHOOP burn": 2,
+                      "Avg eaten": 3,
+                    },
+                    new Set(["No WHOOP"]),
+                  ),
+                  tooltip: chartHoverTooltip("kcal"),
+                },
+                scales: {
+                  ...calorieOpts.scales,
+                  x: { ...calorieOpts.scales.x, offset: true, ticks: xTicks },
+                  y: {
+                    ...calorieOpts.scales.y,
+                    min: 0,
+                    ...(calorieFit ? { max: calorieFit.max } : {}),
+                    ticks: {
+                      ...calorieOpts.scales.y.ticks,
+                      ...(calorieFit ? { stepSize: calorieFit.step } : {}),
+                      autoSkip: false,
+                      maxRotation: 0,
+                    },
                   },
-                  new Set(["No WHOOP"]),
-                ),
-                tooltip: chartHoverTooltip("kcal"),
-              },
-            },
+                },
+              };
+            })(),
             plugins: [edgeGap, selectedBand(model.highlightIndex, accent)],
         },
         {
@@ -759,32 +832,28 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             data: {
               labels,
               datasets: [
-                ...(!condensed
-                  ? [
-                      {
-                        type: "bar",
-                        label: "Protein",
-                        data: series(model.proteinG),
-                        backgroundColor: proteinColor,
-                        borderWidth: 0,
-                        borderRadius: 3,
-                        order: 4,
-                        yAxisID: "y",
-                        pointStyle: "rect",
-                      } as ChartDataset,
-                      {
-                        type: "bar",
-                        label: "Fibre",
-                        data: series(model.fibreG),
-                        backgroundColor: fibreColor,
-                        borderWidth: 0,
-                        borderRadius: 3,
-                        order: 4,
-                        yAxisID: "yFibre",
-                        pointStyle: "rect",
-                      } as ChartDataset,
-                    ]
-                  : []),
+                {
+                  type: "bar",
+                  label: "Protein",
+                  data: series(model.proteinG),
+                  backgroundColor: proteinColor,
+                  borderWidth: 0,
+                  borderRadius: 3,
+                  order: 4,
+                  yAxisID: "y",
+                  pointStyle: "rect",
+                } as ChartDataset,
+                {
+                  type: "bar",
+                  label: "Fibre",
+                  data: series(model.fibreG),
+                  backgroundColor: fibreColor,
+                  borderWidth: 0,
+                  borderRadius: 3,
+                  order: 4,
+                  yAxisID: "yFibre",
+                  pointStyle: "rect",
+                } as ChartDataset,
                 ...(model.averages.proteinLine != null
                   ? [guideLineDataset("Average", model.averages.proteinLine)]
                   : []),
@@ -803,22 +872,27 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   false,
                   proteinAxis,
                 );
-                const fibreBounds = yBoundsForValues(series(model.fibreG), { beginAtZero: true });
-                const fibreMax = fibreBounds?.max ?? 40;
                 return {
                   ...proteinOpts,
+                  animation: false as const,
                   scales: {
                     ...proteinOpts.scales,
+                    x: { ...proteinOpts.scales.x, offset: true, ticks: xTicks },
+                    y: {
+                      ...proteinOpts.scales.y,
+                      min: 0,
+                    },
                     yFibre: {
                       position: "right" as const,
                       min: 0,
-                      max: fibreMax,
+                      max: fibreFit?.max ?? 40,
                       grid: { drawOnChartArea: false, drawTicks: false },
                       ticks: {
                         padding: 6,
                         maxRotation: 0 as const,
-                        autoSkip: true,
-                        maxTicksLimit: 6,
+                        minRotation: 0 as const,
+                        autoSkip: false,
+                        ...(fibreFit ? { stepSize: fibreFit.step } : {}),
                         color: fibreColor,
                         callback(value: string | number) {
                           const number = Number(value);
@@ -832,7 +906,6 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                   },
                 };
               })(),
-              animation: scrollable ? { duration: 220 } : false,
               plugins: {
                 legend: seriesLegend({
                   Protein: 0,
@@ -846,10 +919,6 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             plugins: [edgeGap, ...(single ? [solidRule(model.targets.protein_g)] : [])],
         },
       ];
-
-      const scrollCleanups: Array<() => void> = [];
-      const windowAxes = scrollable ? dietWindowAxes(model) : [];
-      const opening = latestChartWindow(count, CHART_VISIBLE_DAYS);
 
       const canvases = [weightCanvas, deficitCanvas, caloriesCanvas, proteinCanvas].map(
         (slot) => slot.current,
@@ -871,13 +940,10 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
             responsive: false,
             devicePixelRatio: pixelRatio,
           };
-          const axes = windowAxes[index];
-          if (axes) applyChartWindow(options.scales, opening, axes, count);
           const chart = new Chart(node, {
             ...config,
             options,
           });
-          if (axes) bindChartRange(chart, axes, scrollCleanups);
           created.push(chart);
         } catch (error) {
           console.error("Chart failed to start:", node.getAttribute("aria-label"), error);
@@ -968,7 +1034,6 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
         window.removeEventListener("pageshow", redraw);
         window.removeEventListener("orientationchange", redraw);
         document.removeEventListener(DASHBOARD_TAB_EVENT, onTab);
-        for (const fn of scrollCleanups) fn();
         for (const chart of created) chart.destroy();
       };
       if (disposed) release();
@@ -987,237 +1052,6 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
   };
 }
 
-type MutableScale = {
-  min?: number;
-  max?: number;
-  ticks?: { stepSize?: number };
-};
-
-type AxisFit = {
-  id: string;
-  series: Array<Array<number | null | undefined>>;
-  beginAtZero?: boolean;
-  referenceLines?: number[];
-};
-
-/** Wider than the dashboard's 800px mobile layout. */
-const CHART_DESKTOP_MQ = "(min-width: 801px)";
-
-function scaleRecord(scales: unknown): Record<string, MutableScale> | null {
-  if (!scales || typeof scales !== "object") return null;
-  return scales as Record<string, MutableScale>;
-}
-
-function applyChartWindow(
-  scales: unknown,
-  win: ChartIndexWindow,
-  axes: AxisFit[],
-  labelCount: number,
-) {
-  const map = scaleRecord(scales);
-  if (!map || win.end < win.start) return;
-  const x = map.x;
-  if (x) {
-    const padded = chartWindowIndices(win.start, win.end, labelCount);
-    x.min = padded.start;
-    x.max = padded.end;
-  }
-  for (const axis of axes) {
-    const scale = map[axis.id];
-    if (!scale) continue;
-    const bounds = yBoundsForValues(valuesInWindow(axis.series, win), {
-      beginAtZero: axis.beginAtZero,
-      referenceLines: axis.referenceLines,
-    });
-    if (!bounds) continue;
-    const nice = niceAxisBounds(bounds.min, bounds.max, axis.beginAtZero === true);
-    scale.min = nice.min;
-    scale.max = nice.max;
-    if (!scale.ticks) scale.ticks = {};
-    scale.ticks.stepSize = nice.step;
-  }
-}
-
-function dietWindowAxes(model: DietChartModel): AxisFit[][] {
-  const kcalRef = model.averages.kcalLine;
-  const proteinRef = model.averages.proteinLine;
-  return [
-    [{ id: "y", series: [model.weightKg, model.weightAvg7], referenceLines: [model.goalWeightKg] }],
-    [
-      { id: "y", series: [model.deficitFixed, model.deficitDaily] },
-      { id: "yWhoop", series: [model.deficitWhoop] },
-    ],
-    [
-      {
-        id: "y",
-        series: [model.kcal, model.whoopKcal],
-        beginAtZero: true,
-        referenceLines: kcalRef == null ? [] : [kcalRef],
-      },
-    ],
-    [
-      {
-        id: "y",
-        series: [model.proteinG],
-        beginAtZero: true,
-        referenceLines: [model.targets.protein_g, ...(proteinRef == null ? [] : [proteinRef])],
-      },
-      { id: "yFibre", series: [model.fibreG], beginAtZero: true },
-    ],
-  ];
-}
-
-function chartDesktop(): boolean {
-  return window.matchMedia(CHART_DESKTOP_MQ).matches;
-}
-
-function bindChartRange(chart: Chart, axes: AxisFit[], release: Array<() => void>) {
-  const count = chart.data.labels?.length ?? 0;
-  if (count <= CHART_VISIBLE_DAYS) return;
-  const plot = chart.canvas.closest(".chart-plot");
-  const range = plot?.querySelector(".chart-range");
-  const thumb = range?.querySelector(".chart-range-thumb");
-  if (!(range instanceof HTMLElement) || !(thumb instanceof HTMLElement)) return;
-  const maxStart = latestChartWindow(count, CHART_VISIBLE_DAYS).start;
-
-  const place = (start: number) => {
-    const width = range.clientWidth;
-    if (width < 8) return;
-    const natural = width * (Math.min(CHART_VISIBLE_DAYS, count) / count);
-    const thumbWidth = Math.max(18, Math.min(width, natural));
-    const travel = Math.max(1, width - thumbWidth);
-    const ratio = maxStart === 0 ? 1 : start / maxStart;
-    thumb.style.width = `${thumbWidth}px`;
-    thumb.style.right = "auto";
-    thumb.style.left = `${ratio * travel}px`;
-  };
-
-  const publish = (requested: number, drag: boolean) => {
-    const stored = chartIndexWindow(count, requested, CHART_VISIBLE_DAYS);
-    range.dataset.start = String(stored.start);
-    range.setAttribute("aria-valuenow", String(stored.start));
-    const labels = chart.data.labels ?? [];
-    const from = labels[stored.start];
-    const to = labels[stored.end];
-    if (from != null && to != null) range.setAttribute("aria-valuetext", `${from} to ${to}`);
-    const win = chartDesktop() ? stored : latestChartWindow(count, CHART_VISIBLE_DAYS);
-    if (chartDesktop()) place(stored.start);
-    applyChartWindow(chart.config.options?.scales, win, axes, count);
-    chart.update(drag ? "none" : undefined);
-  };
-
-  place(maxStart);
-
-  let drag: { id: number; x: number; start: number } | null = null;
-
-  const travel = () => {
-    const width = range.clientWidth;
-    const thumbWidth = thumb.getBoundingClientRect().width || 18;
-    return Math.max(1, width - thumbWidth);
-  };
-
-  const onDown = (event: PointerEvent) => {
-    if (!chartDesktop() || event.button !== 0) return;
-    event.preventDefault();
-    range.setPointerCapture(event.pointerId);
-    const current = Number(range.dataset.start ?? maxStart);
-    const thumbRect = thumb.getBoundingClientRect();
-    const onThumb = event.clientX >= thumbRect.left && event.clientX <= thumbRect.right;
-    let origin = current;
-    if (!onThumb) {
-      const rect = range.getBoundingClientRect();
-      const x = event.clientX - rect.left - thumbRect.width / 2;
-      const ratio = Math.min(1, Math.max(0, x / travel()));
-      origin = ratio * maxStart;
-      publish(origin, true);
-    }
-    drag = { id: event.pointerId, x: event.clientX, start: origin };
-  };
-
-  const onMove = (event: PointerEvent) => {
-    if (!drag || drag.id !== event.pointerId) return;
-    const delta = ((event.clientX - drag.x) / travel()) * maxStart;
-    publish(drag.start + delta, true);
-  };
-
-  const onUp = (event: PointerEvent) => {
-    if (!drag || drag.id !== event.pointerId) return;
-    drag = null;
-  };
-
-  const onKey = (event: KeyboardEvent) => {
-    if (!chartDesktop()) return;
-    const current = Number(range.dataset.start ?? maxStart);
-    let next = current;
-    if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = current - 1;
-    else if (event.key === "ArrowRight" || event.key === "ArrowUp") next = current + 1;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = maxStart;
-    else if (event.key === "PageUp") next = current - 7;
-    else if (event.key === "PageDown") next = current + 7;
-    else return;
-    event.preventDefault();
-    publish(next, false);
-  };
-
-  const mq = window.matchMedia(CHART_DESKTOP_MQ);
-  const onMq = () => publish(Number(range.dataset.start ?? maxStart), false);
-  const resize = new ResizeObserver(() => {
-    const stored = Number(range.dataset.start ?? maxStart);
-    if (chartDesktop()) place(chartIndexWindow(count, stored, CHART_VISIBLE_DAYS).start);
-  });
-  resize.observe(range);
-  range.addEventListener("pointerdown", onDown);
-  range.addEventListener("pointermove", onMove);
-  range.addEventListener("pointerup", onUp);
-  range.addEventListener("pointercancel", onUp);
-  range.addEventListener("keydown", onKey);
-  mq.addEventListener("change", onMq);
-  release.push(() => {
-    resize.disconnect();
-    range.removeEventListener("pointerdown", onDown);
-    range.removeEventListener("pointermove", onMove);
-    range.removeEventListener("pointerup", onUp);
-    range.removeEventListener("pointercancel", onUp);
-    range.removeEventListener("keydown", onKey);
-    mq.removeEventListener("change", onMq);
-  });
-}
-
-export function ScrollableChartWrap({
-  condensed,
-  pointCount,
-  children,
-}: {
-  condensed: boolean;
-  pointCount: number;
-  children: React.ReactNode;
-}) {
-  const scrollable = !condensed && pointCount > CHART_VISIBLE_DAYS;
-  const maxStart = Math.max(0, pointCount - CHART_VISIBLE_DAYS);
-  const thumbPct = scrollable ? (CHART_VISIBLE_DAYS / pointCount) * 100 : 100;
-  return (
-    <div className="chart-plot">
-      {children}
-      {scrollable ? (
-        <div
-          className="chart-range"
-          role="slider"
-          tabIndex={0}
-          aria-orientation="horizontal"
-          aria-label="Chart days"
-          aria-valuemin={0}
-          aria-valuemax={maxStart}
-          aria-valuenow={maxStart}
-          data-start={String(maxStart)}
-        >
-          <span className="chart-range-thumb" style={{ width: `${thumbPct}%` }} />
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 export function WeightChartTile({
   canvasRef,
   model,
@@ -1228,15 +1062,13 @@ export function WeightChartTile({
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="weight">
       <h2>Weight</h2>
-      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+      <div className="chart-plot">
         <div className="chart-wrap">
           <canvas ref={canvasRef} aria-label="Weight chart" />
         </div>
-      </ScrollableChartWrap>
+      </div>
       <p className="note">
-        {model.condensed
-          ? `7-day average across the log. The solid guide is ${model.goalWeightKg} kg.`
-          : `Faint dots are daily weigh-ins. The bold line is the 7-day average; the solid guide is ${model.goalWeightKg} kg.`}
+        {`Faint dots are daily weigh-ins. The bold line is the 7-day average; the solid guide is ${model.goalWeightKg} kg.`}
       </p>
     </section>
   );
@@ -1259,11 +1091,11 @@ export function CaloriesChartTile({
         Avg eaten
       </p>
       <p className="chart-figure">{avgRounded == null ? "—" : `${formatNumber(avgRounded)} kcal/day`}</p>
-      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+      <div className="chart-plot">
         <div className="chart-wrap">
           <canvas ref={canvasRef} aria-label="Calories versus WHOOP burn chart" />
         </div>
-      </ScrollableChartWrap>
+      </div>
       <p className="note">Food vs closed-day WHOOP burn. Green under, red over. Today is in progress.</p>
     </section>
   );
@@ -1313,14 +1145,14 @@ export function DeficitChartTile({
           </div>
         </div>
       </div>
-      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+      <div className="chart-plot">
         <div className="chart-wrap">
           <canvas
             ref={canvasRef}
             aria-label={`Cumulative deficit chart comparing WHOOP burn with ${fixedChartLabel()} and Daily estimate`}
           />
         </div>
-      </ScrollableChartWrap>
+      </div>
       <p className="note">
         WHOOP uses the right axis. {fixedChartLabel()} and Daily estimate minus food, at {kcalPerKg} kcal/kg.
         {data.in_progress_label ? ` ${data.in_progress_label} isn’t counted yet.` : ""}
@@ -1344,7 +1176,7 @@ export function ProteinChartTile({
   const proteinAvg = model.averages.proteinPerDay;
   const fibreAvg = model.averages.fibrePerDay;
   const proteinRounded = proteinAvg == null ? null : Math.round(proteinAvg);
-  const fibreRounded = fibreAvg == null ? null : Math.round(fibreAvg);
+  const fibreText = fibreAvg == null ? null : formatNumber(fibreAvg, 1);
   return (
     <section className="card chart-tile" data-tab-group="diet" data-tile="protein">
       <h2>Protein &amp; fibre</h2>
@@ -1360,18 +1192,16 @@ export function ProteinChartTile({
       </p>
       <p className="chart-figure chart-figure--dual">
         <span>{proteinRounded == null ? "—" : `${formatNumber(proteinRounded)} g/day`}</span>
-        <span>{fibreRounded == null ? "—" : `${formatNumber(fibreRounded)} g/day`}</span>
+        <span>{fibreText == null ? "—" : `${fibreText} g/day`}</span>
       </p>
       <p className="chart-sub">Protein target {proteinDaily} g</p>
-      <ScrollableChartWrap condensed={model.condensed} pointCount={model.labels.length}>
+      <div className="chart-plot">
         <div className="chart-wrap">
           <canvas ref={proteinRef} aria-label="Protein and fibre chart" />
         </div>
-      </ScrollableChartWrap>
+      </div>
       <p className="note">
-        {model.condensed
-          ? `Average protein vs the ${proteinDaily} g target. Fibre uses the right axis in the same green as today’s card.`
-          : `Daily protein and fibre (right axis). Protein target is the solid guide.${model.openToday ? " Today is in progress." : ""}`}
+        {`Daily protein and fibre (right axis). Protein target is the solid guide.${model.openToday ? " Today is in progress." : ""}`}
       </p>
     </section>
   );
@@ -1389,7 +1219,15 @@ function isHiddenTdeeSeries(label: string): boolean {
   return label.startsWith(BAND_PREFIX);
 }
 
-export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; today: string }) {
+export function ObservedTdeeTile({
+  data,
+  today,
+  range,
+}: {
+  data: DietDashboardView;
+  today: string;
+  range: ChartRangeId;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const days = useMemo(
     () =>
@@ -1439,20 +1277,28 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
       }),
     [data.days, maintenance, startDate, today],
   );
+  const plotted = useMemo(() => {
+    const end = series[series.length - 1]?.date;
+    if (!end) return series;
+    const start = chartPeriodStartDate(end, range);
+    if (start == null) return series;
+    return series.filter((point) => point.date >= start);
+  }, [range, series]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || typeof window === "undefined") return;
-    if (series.length === 0) return;
+    if (plotted.length === 0) return;
     let release: (() => void) | undefined;
     let disposed = false;
-    const labels = series.map((point) => point.label);
-    const dates = series.map((point) => point.date);
-    const maintenanceLine = series.map((point) => chartPoint(point.maintenance));
-    const bandLower = series.map((point) => chartPoint(point.lower));
-    const bandUpper = series.map((point) => chartPoint(point.upper));
-    const eatenAvg = series.map((point) => chartPoint(point.eaten));
-    const whoopAvg = series.map((point) => chartPoint(point.whoop));
+    const labels = plotted.map((point) => point.label);
+    const dates = plotted.map((point) => point.date);
+    const maintenanceLine = plotted.map((point) => chartPoint(point.maintenance));
+    const bandLower = plotted.map((point) => chartPoint(point.lower));
+    const bandUpper = plotted.map((point) => chartPoint(point.upper));
+    const eatenAvg = plotted.map((point) => chartPoint(point.eaten));
+    const whoopAvg = plotted.map((point) => chartPoint(point.whoop));
+    const tdeeFit = yFit([maintenanceLine, bandLower, bandUpper, eatenAvg, whoopAvg], false);
 
     void (chartLibrary ?? import("chart.js")).then((charts) => {
       if (disposed) return;
@@ -1576,18 +1422,28 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           },
           scales: {
             x: {
+              offset: true,
               grid: { display: false },
-              ticks: { color: muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { size: 11 } },
+              ticks: {
+                color: muted,
+                padding: 6,
+                maxRotation: 0,
+                minRotation: 0,
+                autoSkip: false,
+                font: { size: 11 },
+                callback: dayTickCallback(dates, labels, range),
+              },
               border: { display: false },
             },
             y: {
-              min: TDEE_CHART_Y_MIN,
-              max: TDEE_CHART_Y_MAX,
+              min: tdeeFit?.min ?? TDEE_CHART_Y_MIN,
+              max: tdeeFit?.max ?? TDEE_CHART_Y_MAX,
               grid: { color: line, drawTicks: false },
               ticks: {
                 color: muted,
-                stepSize: 400,
+                stepSize: tdeeFit?.step ?? 400,
                 autoSkip: false,
+                maxRotation: 0,
                 font: { size: 11 },
                 callback: (value) => formatAxisTick(value),
               },
@@ -1595,16 +1451,9 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
             },
           },
         },
+        plugins: [xEdgeGapPlugin(labels.length)],
       };
 
-      const tdeeAxes: AxisFit[] = [
-        {
-          id: "y",
-          series: [maintenanceLine, bandLower, bandUpper, eatenAvg, whoopAvg],
-        },
-      ];
-      const tdeeScrolls = labels.length > CHART_VISIBLE_DAYS;
-      const tdeeCleanups: Array<() => void> = [];
       try {
         canvas.style.boxSizing = "content-box";
         const options = {
@@ -1613,19 +1462,10 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
           animation: false as const,
           devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         };
-        if (tdeeScrolls) {
-          applyChartWindow(
-            options.scales,
-            latestChartWindow(labels.length, CHART_VISIBLE_DAYS),
-            tdeeAxes,
-            labels.length,
-          );
-        }
         const chart = new Chart(canvas, {
           ...config,
           options,
         });
-        if (tdeeScrolls) bindChartRange(chart, tdeeAxes, tdeeCleanups);
         const paint = (force = false) => {
           const parent = chart.canvas.parentElement;
           const width = Math.floor(parent?.clientWidth ?? 0);
@@ -1645,7 +1485,6 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
         release = () => {
           observer.disconnect();
           document.removeEventListener(DASHBOARD_TAB_EVENT, onTab);
-          for (const fn of tdeeCleanups) fn();
           chart.destroy();
         };
       } catch (error) {
@@ -1658,7 +1497,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
       disposed = true;
       release?.();
     };
-  }, [series]);
+  }, [plotted, range]);
 
   const latest = observed.latest;
   const logDay = latest ? logDayNumber(startDate, latest.date) : 0;
@@ -1666,7 +1505,7 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
   const blended = latest ? blendedMaintenance(logDay, latest.tdee) : null;
   const half = latest ? blendedBandHalfWidth(logDay, se) : null;
   const rounded = blended == null ? null : round10(blended);
-  const range = blended != null && half != null ? formatTdeeRange(blended - half, blended + half) : null;
+  const likely = blended != null && half != null ? formatTdeeRange(blended - half, blended + half) : null;
   const eatenRounded = latest ? round10(latest.eatenAvg) : null;
   const lossDisplay = latest != null ? (Math.round(latest.lossKgPerWeek * 10) / 10).toFixed(1) : null;
   const workout = latest?.workoutKcal ?? 0;
@@ -1688,18 +1527,18 @@ export function ObservedTdeeTile({ data, today }: { data: DietDashboardView; tod
       </p>
       <p className="chart-figure">
         {rounded == null ? "—" : `${formatNumber(rounded)} kcal/day`}
-        {range ? <span className="tdee-hero-range"> (likely {range})</span> : null}
+        {likely ? <span className="tdee-hero-range"> (likely {likely})</span> : null}
       </p>
       <p className="chart-sub">
         {latest && eatenRounded != null && lossDisplay != null
           ? `You average ${formatNumber(eatenRounded)} · about ${lossDisplay} kg/week`
           : "Your average intake and weight trend appear once enough data is in."}
       </p>
-      <ScrollableChartWrap condensed={false} pointCount={series.length}>
+      <div className="chart-plot">
         <div className="chart-wrap chart-wrap-tdee">
           <canvas ref={canvasRef} aria-label="Energy burn chart" />
         </div>
-      </ScrollableChartWrap>
+      </div>
       <p className="note">{caption}</p>
     </section>
   );
