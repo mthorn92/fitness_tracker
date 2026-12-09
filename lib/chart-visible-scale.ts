@@ -108,6 +108,9 @@ export function yBoundsForValues(
   const pad = span * 0.08;
   let outMin = min - pad;
   const outMax = max + pad;
-  if (options.beginAtZero) outMin = Math.min(0, outMin);
+  if (options.beginAtZero) {
+    if (min >= 0) outMin = 0;
+    else if (outMin > 0) outMin = 0;
+  }
   return { min: outMin, max: outMax };
 }

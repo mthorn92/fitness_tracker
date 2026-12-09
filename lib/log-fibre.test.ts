@@ -196,7 +196,7 @@ test("buildDietDashboardView sums fibre_g for the selected day", () => {
 
   const view = buildDietDashboardView(snapshot, DATE);
   assert.equal(view.today.fibre_g, 7);
-  assert.equal(view.targets.fibre_g, 30);
+  assert.equal(view.targets.fibre_g, 0);
 });
 
 function logRequest(body: Record<string, unknown>): Request {

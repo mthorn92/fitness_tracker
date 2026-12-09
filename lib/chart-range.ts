@@ -18,6 +18,42 @@ export const DEFAULT_CHART_RANGE: ChartRangeId = "14d";
 /** Visible day count when All is off. */
 export const CHART_VISIBLE_DAYS = 28;
 
+/** Plot breathing room: one category slot padded on each side of the visible window. */
+export const CHART_X_EDGE_DAYS = 1;
+
+/** Inclusive index range expanded by edge padding and clamped to the series. */
+export function chartWindowIndices(
+  windowStart: number,
+  windowEnd: number,
+  labelCount: number,
+  edgeDays: number = CHART_X_EDGE_DAYS,
+): { start: number; end: number } {
+  if (labelCount <= 0) return { start: 0, end: -1 };
+  return {
+    start: Math.max(0, windowStart - edgeDays),
+    end: Math.min(labelCount - 1, windowEnd + edgeDays),
+  };
+}
+
+/** Inclusive indices for the latest {@link CHART_VISIBLE_DAYS} slots (scroll pinned to the end). */
+export function chartLatestWindowIndices(labelCount: number): { start: number; end: number } {
+  if (labelCount <= 0) return { start: 0, end: -1 };
+  const windowStart = Math.max(0, labelCount - CHART_VISIBLE_DAYS);
+  return { start: windowStart, end: labelCount - 1 };
+}
+
+/** Edge-padded range for y rescaling on the latest visible slice (non-scroll and scroll). */
+export function chartPaddedLatestWindow(labelCount: number): { start: number; end: number } {
+  const latest = chartLatestWindowIndices(labelCount);
+  return chartWindowIndices(latest.start, latest.end, labelCount);
+}
+
+/** Horizontal layout padding (px) for one edge day on each side of the plot. */
+export function chartXEdgePaddingPx(plotWidthPx: number, labelCount: number): number {
+  if (labelCount < 1 || !Number.isFinite(plotWidthPx) || plotWidthPx < 1) return 0;
+  return plotWidthPx / labelCount;
+}
+
 export function isChartRange(value: string | null | undefined): value is ChartRangeId {
   return value === "14d" || value === "1m" || value === "6m" || value === "all";
 }
@@ -81,6 +117,7 @@ export type RangeDay = {
   weight_kg: number | null;
   kcal: number | null;
   protein_g: number;
+  fibre_g?: number;
   water_l: number;
   whoop_burn_kcal: number | null;
   deficit_kcal: number | null;
@@ -112,11 +149,13 @@ export type DietChartModel = {
   kcal: Array<number | null>;
   whoopKcal: Array<number | null>;
   proteinG: Array<number | null>;
+  fibreG: Array<number | null>;
   waterL: Array<number | null>;
   targets: DietChartTargets;
   averages: {
     kcalPerDay: number | null;
     proteinPerDay: number | null;
+    fibrePerDay: number | null;
     waterPerDay: number | null;
     /** Y value of the average line. Weekly charts draw the daily average × 7. */
     kcalLine: number | null;
@@ -145,6 +184,14 @@ export function loggedKcal(day: Pick<RangeDay, "kcal">): number | null {
 export function loggedProtein(day: Pick<RangeDay, "kcal" | "protein_g">): number | null {
   if (loggedKcal(day) == null) return null;
   return finiteOrNull(day.protein_g);
+}
+
+/** Fibre sums on logged days; missing per-food values count as 0 g. */
+export function loggedFibre(day: Pick<RangeDay, "kcal" | "fibre_g">): number | null {
+  if (loggedKcal(day) == null) return null;
+  const value = day.fibre_g;
+  if (value == null || !Number.isFinite(value)) return 0;
+  return value;
 }
 
 /** Water counts only when some amount was logged. */
@@ -202,6 +249,11 @@ export function formatProteinPerDay(value: number | null): string | null {
   return `Avg ${formatNumber(Math.round(value))} g/day`;
 }
 
+export function formatFibrePerDay(value: number | null): string | null {
+  if (value == null || !Number.isFinite(value)) return null;
+  return `Avg ${formatNumber(Math.round(value))} g/day`;
+}
+
 export function formatWaterPerDay(value: number | null): string | null {
   if (value == null || !Number.isFinite(value)) return null;
   return `Avg ${formatNumber(value, 1)} L/day`;
@@ -214,6 +266,7 @@ type ChartPoint = {
   weightAvg7: number | null;
   kcal: number | null;
   proteinG: number | null;
+  fibreG: number | null;
   waterL: number | null;
   whoopKcal: number | null;
   deficitCumulative: number | null;
@@ -237,6 +290,7 @@ function bucketWeek(days: ChartPoint[]): ChartPoint {
     weightAvg7: lastLogged(days.map((day) => day.weightAvg7)),
     kcal: sumOfLogged(days.map((day) => day.kcal)),
     proteinG: sumOfLogged(days.map((day) => day.proteinG)),
+    fibreG: sumOfLogged(days.map((day) => day.fibreG)),
     waterL: sumOfLogged(days.map((day) => day.waterL)),
     whoopKcal: sumOfLogged(days.map((day) => day.whoopKcal)),
     deficitCumulative: lastLogged(days.map((day) => day.deficitCumulative)),
@@ -278,6 +332,7 @@ function emptyModel(
     kcal: [],
     whoopKcal: [],
     proteinG: [],
+    fibreG: [],
     waterL: [],
     targets: {
       calories_kcal: targets.calories_kcal * factor,
@@ -287,6 +342,7 @@ function emptyModel(
     averages: {
       kcalPerDay: null,
       proteinPerDay: null,
+      fibrePerDay: null,
       waterPerDay: null,
       kcalLine: null,
       proteinLine: null,
@@ -311,6 +367,7 @@ function toSeries(
   const counted = days.filter((day) => day.includeInAverage);
   const kcalPerDay = meanOfLogged(counted.map((day) => day.kcal));
   const proteinPerDay = meanOfLogged(counted.map((day) => day.proteinG));
+  const fibrePerDay = meanOfLogged(counted.map((day) => day.fibreG));
   const waterPerDay = meanOfLogged(counted.map((day) => day.waterL));
   return {
     weekly,
@@ -325,6 +382,7 @@ function toSeries(
     kcal: points.map((point) => point.kcal),
     whoopKcal: points.map((point) => point.whoopKcal),
     proteinG: points.map((point) => point.proteinG),
+    fibreG: points.map((point) => point.fibreG),
     waterL: points.map((point) => point.waterL),
     targets: {
       calories_kcal: targets.calories_kcal * factor,
@@ -334,6 +392,7 @@ function toSeries(
     averages: {
       kcalPerDay,
       proteinPerDay,
+      fibrePerDay,
       waterPerDay,
       kcalLine: averageLineValue(kcalPerDay, weekly),
       proteinLine: averageLineValue(proteinPerDay, weekly),
@@ -426,6 +485,7 @@ export function buildDietChartModel(input: {
       weightAvg7: finiteOrNull(input.weightRolling7[index]),
       kcal: loggedKcal(day),
       proteinG: loggedProtein(day),
+      fibreG: loggedFibre(day),
       waterL: loggedWater(day),
       whoopKcal: isOpenToday(day, input.today) ? null : finiteOrNull(day.whoop_burn_kcal),
       deficitCumulative: day.deficit_kcal == null ? null : finiteOrNull(day.cumulative_deficit_kcal),

@@ -227,9 +227,9 @@ export function DietTodayCard({
 
   useEffect(() => {
     let cancelled = false;
-    setWhoopBurnKcal(null);
 
     void (async () => {
+      setWhoopBurnKcal(null);
       try {
         const response = await fetch(
           `/api/whoop/daily?date=${encodeURIComponent(selected)}&refresh=auto`,
@@ -353,14 +353,12 @@ export function DietTodayCard({
             warnWhenOver
           />
           <MacroRow label="Fat" macro="fat" current={today.fat_g} target={targets.fat_g} unit="g" warnWhenOver />
-          <MacroRow
-            label="Fibre"
-            macro="fibre"
-            current={today.fibre_g}
-            target={targets.fibre_g}
-            unit="g"
-            warnWhenOver={false}
-          />
+          <div className="daily-macro-row">
+            <div className="daily-macro-head">
+              <span className="daily-macro-k">Fibre</span>
+              <span className="daily-macro-v">{formatNumber(today.fibre_g, 1)} g</span>
+            </div>
+          </div>
           <MacroRow
             label="Water"
             macro="water"
