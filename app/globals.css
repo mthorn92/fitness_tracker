@@ -7,6 +7,7 @@
   --protein: #b8861f;
   --carbs: #1f7a8c;
   --fat: #b54a6a;
+  --fibre: #6b8a3d;
   --water: #3d7eb8;
   --fixed: #c16a2d;
   --maint: #8a1868;
@@ -50,6 +51,7 @@
     --protein: #e0bd6a;
     --carbs: #7ecad6;
     --fat: #e08aa4;
+    --fibre: #a8c47a;
     --water: #8bb8e0;
     --fixed: #e0a06a;
     --maint: #e89ac8;
@@ -965,6 +967,7 @@ body {
 .daily-span-dot[data-macro="protein"] { background: var(--protein); }
 .daily-span-dot[data-macro="carbs"] { background: var(--carbs); }
 .daily-span-dot[data-macro="fat"] { background: var(--fat); }
+.daily-span-dot[data-macro="fibre"] { background: var(--fibre); }
 .daily-span-dot[data-macro="water"] { background: var(--water); }
 
 .daily-claw-back {
@@ -1036,6 +1039,7 @@ body {
 .daily-macro-bar[data-macro="protein"] > span { background: var(--protein); }
 .daily-macro-bar[data-macro="carbs"] > span { background: var(--carbs); }
 .daily-macro-bar[data-macro="fat"] > span { background: var(--fat); }
+.daily-macro-bar[data-macro="fibre"] > span { background: var(--fibre); }
 .daily-macro-bar[data-macro="water"] > span { background: var(--water); }
 
 .daily-macro-bar.over > span {

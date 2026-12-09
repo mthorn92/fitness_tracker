@@ -52,6 +52,12 @@ function optionalText(value: unknown): string | undefined {
   return String(value);
 }
 
+function optionalNum(value: unknown): number | null {
+  if (value == null) return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function bool(value: unknown): boolean {
   return value === true || value === "t" || value === "true";
 }
@@ -65,6 +71,8 @@ export type FoodInput = {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  /** When omitted on update, the existing value is kept. */
+  fibre_g?: number | null;
   meal?: string | null;
   saved_meal?: string | null;
   /** Optional. Absent or false leaves the line as eaten. */
@@ -105,6 +113,7 @@ export type SavedMealInput = {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  fibre_g?: number | null;
   serve?: string | null;
   recipe?: string | null;
 };
@@ -193,7 +202,8 @@ export async function loadSnapshot(window?: SnapshotWindow): Promise<FitnessSnap
                     sum(kcal) as kcal,
                     sum(protein_g) as protein_g,
                     sum(carbs_g) as carbs_g,
-                    sum(fat_g) as fat_g
+                    sum(fat_g) as fat_g,
+                    sum(coalesce(fibre_g, 0)) as fibre_g
              from foods
              where date < $1
                and coalesce(planned, false) = false
@@ -249,6 +259,7 @@ export async function loadSnapshot(window?: SnapshotWindow): Promise<FitnessSnap
       protein_g: row.protein_g,
       carbs_g: row.carbs_g,
       fat_g: row.fat_g,
+      fibre_g: optionalNum(row.fibre_g),
       meal: null,
       saved_meal: null,
     });
@@ -295,6 +306,7 @@ export async function loadSnapshot(window?: SnapshotWindow): Promise<FitnessSnap
       protein_g: num(row.protein_g),
       carbs_g: num(row.carbs_g),
       fat_g: num(row.fat_g),
+      fibre_g: optionalNum(row.fibre_g),
       meal: optionalText(row.meal),
       saved_meal: optionalText(row.saved_meal),
       planned: bool(row.planned),
@@ -367,6 +379,7 @@ export async function loadSnapshot(window?: SnapshotWindow): Promise<FitnessSnap
       protein_g: num(row.protein_g),
       carbs_g: num(row.carbs_g),
       fat_g: num(row.fat_g),
+      fibre_g: optionalNum(row.fibre_g),
     };
   }
 
@@ -499,9 +512,11 @@ function mapWorkout(row: Record<string, unknown>): WhoopWorkout {
 export async function upsertFood(input: FoodInput): Promise<{ id: string }> {
   await ready();
   const id = input.id?.trim() || newId("food");
+  const fibreProvided = input.fibre_g !== undefined;
+  const fibreValue = input.fibre_g ?? null;
   await sql(
-    `insert into foods (id, date, time, item, kcal, protein_g, carbs_g, fat_g, meal, saved_meal, planned, updated_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now())
+    `insert into foods (id, date, time, item, kcal, protein_g, carbs_g, fat_g, fibre_g, meal, saved_meal, planned, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
      on conflict (id) do update set
        date = excluded.date,
        time = excluded.time,
@@ -510,6 +525,7 @@ export async function upsertFood(input: FoodInput): Promise<{ id: string }> {
        protein_g = excluded.protein_g,
        carbs_g = excluded.carbs_g,
        fat_g = excluded.fat_g,
+       fibre_g = case when $13 then excluded.fibre_g else foods.fibre_g end,
        meal = excluded.meal,
        saved_meal = excluded.saved_meal,
        planned = excluded.planned,
@@ -523,9 +539,11 @@ export async function upsertFood(input: FoodInput): Promise<{ id: string }> {
       input.protein_g,
       input.carbs_g,
       input.fat_g,
+      fibreValue,
       input.meal ?? null,
       input.saved_meal ?? null,
       input.planned ?? false,
+      fibreProvided,
     ],
   );
   await refreshPages();
@@ -629,8 +647,8 @@ export async function upsertSavedMeal(input: SavedMealInput): Promise<{ name: st
   const name = input.name.trim();
   const id = slugId("meal", name);
   await sql(
-    `insert into saved_meals (id, name, serve, recipe, kcal, protein_g, carbs_g, fat_g, updated_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8, now())
+    `insert into saved_meals (id, name, serve, recipe, kcal, protein_g, carbs_g, fat_g, fibre_g, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
      on conflict (name) do update set
        serve = excluded.serve,
        recipe = excluded.recipe,
@@ -638,6 +656,7 @@ export async function upsertSavedMeal(input: SavedMealInput): Promise<{ name: st
        protein_g = excluded.protein_g,
        carbs_g = excluded.carbs_g,
        fat_g = excluded.fat_g,
+       fibre_g = excluded.fibre_g,
        updated_at = now()`,
     [
       id,
@@ -648,6 +667,7 @@ export async function upsertSavedMeal(input: SavedMealInput): Promise<{ name: st
       input.protein_g,
       input.carbs_g,
       input.fat_g,
+      input.fibre_g ?? null,
     ],
   );
   await refreshPages();

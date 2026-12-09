@@ -78,7 +78,7 @@ function MacroRow({
   warnWhenOver,
 }: {
   label: string;
-  macro: "protein" | "carbs" | "fat" | "water";
+  macro: "protein" | "carbs" | "fat" | "fibre" | "water";
   current: number;
   target: number;
   unit: string;
@@ -200,6 +200,7 @@ export function DietTodayCard({
     protein_g: day.protein_g,
     carbs_g: day.carbs_g,
     fat_g: day.fat_g,
+    fibre_g: day.fibre_g,
     water_l: day.water_l,
   }));
   const spans = SPAN_COLUMNS.map((column) => {
@@ -316,6 +317,7 @@ export function DietTodayCard({
                 ["protein", "Protein g", "proteinG"],
                 ["carbs", "Carbs g", "carbsG"],
                 ["fat", "Fat g", "fatG"],
+                ["fibre", "Fibre g", "fibreG"],
                 ["water", "Water L", "waterL"],
               ] as const
             ).map(([macro, label, field]) => (
@@ -351,6 +353,14 @@ export function DietTodayCard({
             warnWhenOver
           />
           <MacroRow label="Fat" macro="fat" current={today.fat_g} target={targets.fat_g} unit="g" warnWhenOver />
+          <MacroRow
+            label="Fibre"
+            macro="fibre"
+            current={today.fibre_g}
+            target={targets.fibre_g}
+            unit="g"
+            warnWhenOver={false}
+          />
           <MacroRow
             label="Water"
             macro="water"

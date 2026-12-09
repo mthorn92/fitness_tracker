@@ -12,6 +12,8 @@ export type FoodItem = MacroTotals & {
   id?: string;
   time: string;
   item: string;
+  /** Grams of fibre when recorded; null when omitted from the log. */
+  fibre_g?: number | null;
   meal?: string;
   saved_meal?: string;
   /** Set by the logger. Future dates and "(planned)" names are also treated as planned. */
@@ -78,6 +80,7 @@ export type NutritionTargets = {
 export type SavedMeal = MacroTotals & {
   serve: string;
   recipe: string;
+  fibre_g?: number | null;
 };
 
 export type WhoopCycle = {
@@ -282,6 +285,7 @@ export type SavedMealView = {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  fibre_g: number | null;
 };
 
 export type BodyView = {
@@ -338,6 +342,7 @@ export type DietDashboardDay = {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  fibre_g: number;
   water_l: number;
   whoop_burn_kcal: number | null;
   cycle_closed: boolean | null;
@@ -358,6 +363,7 @@ export type DietDashboardView = {
     protein_g: number;
     carbs_g: number;
     fat_g: number;
+    fibre_g: number;
     water_l: number;
   };
   start_weight_kg: number;
