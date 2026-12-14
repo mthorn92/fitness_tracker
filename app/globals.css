@@ -488,12 +488,8 @@ body {
     align-items: start;
   }
 
-  .dashboard[data-tab="diet"] {
-    grid-template-columns: repeat(3, var(--dashboard-col));
-    gap: 8px;
-    padding: 16px;
-    justify-content: center;
-  }
+  /* Diet and exercise share the same column tracks, gap and padding
+     so the top row does not shift when switching tabs. */
 
   .dashboard > .card {
     align-self: start;
