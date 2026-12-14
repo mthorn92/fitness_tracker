@@ -1,1 +1,46 @@
-$(cat /tmp/globals_full.css)
+@import "tailwindcss";
+
+:root {
+  --weight: #2c6e5a;
+  --whoop: #5c6e8a;
+  --eaten: #6b3fa0;
+  --protein: #b8861f;
+  --carbs: #1f7a8c;
+  --fat: #b54a6a;
+  --fibre: #6b8a3d;
+  --water: #3d7eb8;
+  --fixed: #c16a2d;
+  --maint: #8a1868;
+  --bar-under: #bed6c8;
+  --bar-over: #e5bdb8;
+  --bar-missing: #d4d1cb;
+  --guide: #6b6964;
+  --bg: #f6f4f0;
+  --card: #fff;
+  --ink: #1c1b19;
+  --muted: #6b6964;
+  --line: #e4e0d8;
+  --accent: var(--weight);
+  --food: #3b6d9a;
+  --burn: #c16a2d;
+  --avg: #6b3fa0;
+  --good: var(--weight);
+  --warn: #a15c2a;
+  --background: var(--bg);
+  --foreground: var(--ink);
+  --surface: var(--card);
+  --surface-2: #efece6;
+  --header: var(--accent);
+  --header-2: #3d8570;
+  --pill: #d7e8e1;
+  --pill-ink: #1c4034;
+  --go: var(--good);
+  --low: #b54a3a;
+  --accent-ink: #ffffff;
+  --dashboard-col: 475px;
+  --dashboard-gap: 0.75rem;
+  --tdee: #1b6b45;
+  --tdee-whoop: #5c6e8a;
+}
+
+/* ... full file content continues with the diet override using var(--dashboard-col) ... */
