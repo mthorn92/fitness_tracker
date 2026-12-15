@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { DASHBOARD_TAB_EVENT } from "@/components/dashboard-tab";
 import type { Chart, ChartConfiguration, ChartDataset, Plugin, TooltipItem } from "chart.js";
+import { internalYAxisLabelsPlugin } from "@/lib/chart-internal-y-labels";
 import {
-  CHART_X_EDGE_DAYS,
   chartTickStep,
-  chartXEdgePaddingPx,
+  chartXEdgeInsetPx,
   formatChartTickLabel,
   formatDayMonLabel,
   formatProteinPerDay,
@@ -93,6 +93,14 @@ function formatAxisTick(value: string | number): string {
   const number = Number(value);
   if (!Number.isFinite(number)) return "";
   return Math.round(number).toLocaleString("en-AU");
+}
+
+function formatGridYTick(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  if (Math.abs(value - Math.round(value)) < 1e-6) {
+    return Math.round(value).toLocaleString("en-AU");
+  }
+  return value.toLocaleString("en-AU", { maximumFractionDigits: 1 });
 }
 
 function weightYBounds(values: Array<number | null | undefined>): { min: number; max: number } {
@@ -193,7 +201,13 @@ const CHART_LAYOUT_BASE = { top: 8, right: 4, bottom: 0, left: 0 } as const;
 function baseOpts(yTitle?: string, beginAtZero = false) {
   const muted = cssVar("--muted", "#6b6964");
   const line = cssVar("--line", "#e4e0d8");
-  const ticks = { padding: 6, maxRotation: 0 as const, autoSkip: true, maxTicksLimit: 6 };
+  const ticks = {
+    padding: 6,
+    maxRotation: 0 as const,
+    autoSkip: true,
+    maxTicksLimit: 6,
+    display: false as const,
+  };
   const unit = hoverUnit(yTitle);
   return {
     responsive: true,
@@ -347,7 +361,7 @@ function xEdgeGapPlugin(labelCount: number): Plugin {
     id: "xEdgeGap",
     beforeUpdate(chart) {
       if (labelCount < 1) return;
-      const gap = chartXEdgePaddingPx(chart.width, labelCount) * CHART_X_EDGE_DAYS;
+      const gap = chartXEdgeInsetPx(chart.width, labelCount);
       const layout = chart.options.layout ?? {};
       if (!base) {
         const rawPad = layout.padding;
@@ -484,6 +498,17 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const single = count < 2;
       const proteinStat = formatProteinPerDay(model.averages.proteinPerDay);
       const edgeGap = xEdgeGapPlugin(count);
+      const yLabelsLeft = internalYAxisLabelsPlugin([
+        { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
+      ]);
+      const deficitYLabels = internalYAxisLabelsPlugin([
+        { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
+        { axisId: "yWhoop", side: "right", color: whoop, format: (n) => formatAxisTick(n) },
+      ]);
+      const proteinYLabels = internalYAxisLabelsPlugin([
+        { axisId: "y", side: "left", color: muted, format: formatGridYTick },
+        { axisId: "yFibre", side: "right", color: fibreColor, format: (n) => formatAxisTick(n) },
+      ]);
       const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal));
       const weightOpts = baseOpts("kg");
       const weightBounds = weightYBounds([...model.weightKg, ...model.weightAvg7, model.goalWeightKg]);
@@ -636,7 +661,12 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
               },
             },
-            plugins: [edgeGap, ...(single ? [solidRule(model.goalWeightKg)] : []), selectedBand(model.highlightIndex, accent)],
+            plugins: [
+              edgeGap,
+              yLabelsLeft,
+              ...(single ? [solidRule(model.goalWeightKg)] : []),
+              selectedBand(model.highlightIndex, accent),
+            ],
         },
         {
             type: "line",
@@ -707,6 +737,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     autoSkip: false,
                     stepSize: deficitRightFit.step,
                     color: whoop,
+                    display: false as const,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
                   border: { display: false },
@@ -714,7 +745,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
               },
             },
-            plugins: [edgeGap, selectedBand(model.highlightIndex, accent)],
+            plugins: [edgeGap, deficitYLabels, selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "bar",
@@ -825,7 +856,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 },
               };
             })(),
-            plugins: [edgeGap, selectedBand(model.highlightIndex, accent)],
+            plugins: [edgeGap, yLabelsLeft, selectedBand(model.highlightIndex, accent)],
         },
         {
             type: "bar",
@@ -892,6 +923,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                         maxRotation: 0 as const,
                         minRotation: 0 as const,
                         autoSkip: false,
+                        display: false as const,
                         ...(fibreFit ? { stepSize: fibreFit.step } : {}),
                         color: fibreColor,
                         callback(value: string | number) {
@@ -916,7 +948,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 tooltip: chartHoverTooltip("g", proteinStat),
               },
             },
-            plugins: [edgeGap, ...(single ? [solidRule(model.targets.protein_g)] : [])],
+            plugins: [edgeGap, proteinYLabels, ...(single ? [solidRule(model.targets.protein_g)] : [])],
         },
       ];
 
@@ -1445,13 +1477,19 @@ export function ObservedTdeeTile({
                 autoSkip: false,
                 maxRotation: 0,
                 font: { size: 11 },
+                display: false,
                 callback: (value) => formatAxisTick(value),
               },
               border: { display: false },
             },
           },
         },
-        plugins: [xEdgeGapPlugin(labels.length)],
+        plugins: [
+          xEdgeGapPlugin(labels.length),
+          internalYAxisLabelsPlugin([
+            { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
+          ]),
+        ],
       };
 
       try {
