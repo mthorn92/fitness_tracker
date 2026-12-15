@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { DASHBOARD_TAB_EVENT } from "@/components/dashboard-tab";
 import type { Chart, ChartConfiguration, ChartDataset, Plugin, TooltipItem } from "chart.js";
-import { internalYAxisLabelsPlugin } from "@/lib/chart-internal-y-labels";
+import {
+  dietCompactYAxis,
+  internalYAxisLabelsPlugin,
+} from "@/lib/chart-internal-y-labels";
 import {
   chartTickStep,
   chartXEdgeInsetPx,
@@ -220,13 +223,12 @@ function baseOpts(yTitle?: string, beginAtZero = false) {
     },
     scales: {
       x: { offset: true, grid: { display: false }, ticks, border: { display: false } },
-      y: {
+      y: dietCompactYAxis({
         grid: { color: line, drawTicks: false },
         ticks,
         border: { display: false },
-        title: yTitle ? { display: true, text: yTitle, color: muted } : undefined,
         beginAtZero,
-      },
+      }),
     },
   };
 }
@@ -302,7 +304,7 @@ function targetScale(
       x: axisFont
         ? { ...base.scales.x, ticks: { ...base.scales.x.ticks, font: { size: Math.max(12, axisFont - 1) } } }
         : base.scales.x,
-      y: {
+      y: dietCompactYAxis({
         ...base.scales.y,
         min: 0,
         max: axis.max,
@@ -317,7 +319,7 @@ function targetScale(
             return number.toLocaleString("en-AU", { maximumFractionDigits: 1 });
           },
         },
-      },
+      }),
     },
   };
 }
@@ -490,6 +492,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const barOver = cssVar("--bar-over", "#e5bdb8");
       const barMissing = cssVar("--bar-missing", "#d4d1cb");
       const guide = cssVar("--guide", muted);
+      const chartSurface = cssVar("--card", "#ffffff");
       const guideLine = hexAlpha(guide, 0.55);
       const goalLine = hexAlpha(guide, 0.7);
       const labels = model.labels;
@@ -498,17 +501,24 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
       const single = count < 2;
       const proteinStat = formatProteinPerDay(model.averages.proteinPerDay);
       const edgeGap = xEdgeGapPlugin(count);
-      const yLabelsLeft = internalYAxisLabelsPlugin([
-        { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
-      ]);
-      const deficitYLabels = internalYAxisLabelsPlugin([
-        { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
-        { axisId: "yWhoop", side: "right", color: whoop, format: (n) => formatAxisTick(n) },
-      ]);
-      const proteinYLabels = internalYAxisLabelsPlugin([
-        { axisId: "y", side: "left", color: muted, format: formatGridYTick },
-        { axisId: "yFibre", side: "right", color: fibreColor, format: (n) => formatAxisTick(n) },
-      ]);
+      const yLabelsLeft = internalYAxisLabelsPlugin(
+        [{ axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) }],
+        chartSurface,
+      );
+      const deficitYLabels = internalYAxisLabelsPlugin(
+        [
+          { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
+          { axisId: "yWhoop", side: "right", color: whoop, format: (n) => formatAxisTick(n) },
+        ],
+        chartSurface,
+      );
+      const proteinYLabels = internalYAxisLabelsPlugin(
+        [
+          { axisId: "y", side: "left", color: muted, format: formatGridYTick },
+          { axisId: "yFibre", side: "right", color: fibreColor, format: (n) => formatAxisTick(n) },
+        ],
+        chartSurface,
+      );
       const burnBars = splitBurnBars(series(model.kcal), series(model.whoopKcal));
       const weightOpts = baseOpts("kg");
       const weightBounds = weightYBounds([...model.weightKg, ...model.weightAvg7, model.goalWeightKg]);
@@ -646,7 +656,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               scales: {
                 ...weightOpts.scales,
                 x: { ...weightOpts.scales.x, offset: true, ticks: xTicks },
-                y: {
+                y: dietCompactYAxis({
                   ...weightOpts.scales.y,
                   min: weightFit?.min ?? weightBounds.min,
                   max: weightFit?.max ?? weightBounds.max,
@@ -658,7 +668,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     maxTicksLimit: 12,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
-                },
+                }),
               },
             },
             plugins: [
@@ -711,7 +721,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
               scales: {
                 ...deficitOpts.scales,
                 x: { ...deficitOpts.scales.x, offset: true, ticks: xTicks },
-                y: {
+                y: dietCompactYAxis({
                   ...deficitOpts.scales.y,
                   min: deficitLeftFit.min,
                   max: deficitLeftFit.max,
@@ -723,26 +733,22 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                     color: muted,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
-                  title: { display: true, text: "kcal", color: muted },
-                },
-                yWhoop: {
+                }),
+                yWhoop: dietCompactYAxis({
                   position: "right" as const,
                   min: deficitRightFit.min,
                   max: deficitRightFit.max,
                   grid: { drawOnChartArea: false, drawTicks: false },
                   ticks: {
-                    padding: 6,
                     maxRotation: 0 as const,
                     minRotation: 0 as const,
                     autoSkip: false,
                     stepSize: deficitRightFit.step,
                     color: whoop,
-                    display: false as const,
                     callback: (value: string | number) => formatAxisTick(value),
                   },
                   border: { display: false },
-                  title: { display: true, text: "kcal", color: whoop },
-                },
+                }),
               },
             },
             plugins: [edgeGap, deficitYLabels, selectedBand(model.highlightIndex, accent)],
@@ -842,7 +848,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                 scales: {
                   ...calorieOpts.scales,
                   x: { ...calorieOpts.scales.x, offset: true, ticks: xTicks },
-                  y: {
+                  y: dietCompactYAxis({
                     ...calorieOpts.scales.y,
                     min: 0,
                     ...(calorieFit ? { max: calorieFit.max } : {}),
@@ -852,7 +858,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                       autoSkip: false,
                       maxRotation: 0,
                     },
-                  },
+                  }),
                 },
               };
             })(),
@@ -913,17 +919,15 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                       ...proteinOpts.scales.y,
                       min: 0,
                     },
-                    yFibre: {
+                    yFibre: dietCompactYAxis({
                       position: "right" as const,
                       min: 0,
                       max: fibreFit?.max ?? 40,
                       grid: { drawOnChartArea: false, drawTicks: false },
                       ticks: {
-                        padding: 6,
                         maxRotation: 0 as const,
                         minRotation: 0 as const,
                         autoSkip: false,
-                        display: false as const,
                         ...(fibreFit ? { stepSize: fibreFit.step } : {}),
                         color: fibreColor,
                         callback(value: string | number) {
@@ -933,8 +937,7 @@ export function useDietCharts(model: DietChartModel): DietChartRefs {
                         },
                       },
                       border: { display: false },
-                      title: { display: true, text: "g", color: fibreColor },
-                    },
+                    }),
                   },
                 };
               })(),
@@ -1360,6 +1363,7 @@ export function ObservedTdeeTile({
       const whoop = cssVar("--whoop", "#5c6e8a");
       const eaten = cssVar("--eaten", "#6b3fa0");
       const muted = cssVar("--muted", "#6b6964");
+      const chartSurface = cssVar("--card", "#ffffff");
       const line = cssVar("--line", "#e4e0d8");
       Chart.defaults.font.family =
         '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
@@ -1467,7 +1471,7 @@ export function ObservedTdeeTile({
               },
               border: { display: false },
             },
-            y: {
+            y: dietCompactYAxis({
               min: tdeeFit?.min ?? TDEE_CHART_Y_MIN,
               max: tdeeFit?.max ?? TDEE_CHART_Y_MAX,
               grid: { color: line, drawTicks: false },
@@ -1477,18 +1481,18 @@ export function ObservedTdeeTile({
                 autoSkip: false,
                 maxRotation: 0,
                 font: { size: 11 },
-                display: false,
-                callback: (value) => formatAxisTick(value),
+                callback: (value: string | number) => formatAxisTick(value),
               },
               border: { display: false },
-            },
+            }),
           },
         },
         plugins: [
           xEdgeGapPlugin(labels.length),
-          internalYAxisLabelsPlugin([
-            { axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) },
-          ]),
+          internalYAxisLabelsPlugin(
+            [{ axisId: "y", side: "left", color: muted, format: (n) => formatAxisTick(n) }],
+            chartSurface,
+          ),
         ],
       };
 
