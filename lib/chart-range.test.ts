@@ -11,6 +11,7 @@ import {
   chartRangeStart,
   chartTickStep,
   chartWindowIndices,
+  chartXEdgeInsetPx,
   chartXEdgePaddingPx,
   formatChartTickLabel,
   formatDayMonLabel,
@@ -375,15 +376,20 @@ test("average stat lines stay per day", () => {
   assert.equal(formatWaterPerDay(null), null);
 });
 
-test("chart window indices pad one day on each side", () => {
+test("chart window indices pad half a slot on each side", () => {
   assert.deepEqual(chartWindowIndices(5, 10, 20), { start: 4, end: 11 });
   assert.deepEqual(chartWindowIndices(0, 2, 3), { start: 0, end: 2 });
   assert.deepEqual(chartWindowIndices(8, 9, 10), { start: 7, end: 9 });
+  assert.deepEqual(chartWindowIndices(5, 10, 20, 1), { start: 4, end: 11 });
 });
 
-test("x edge padding is one category width", () => {
+test("x edge padding is one category width; inset is half a slot clamped", () => {
   assert.equal(chartXEdgePaddingPx(280, 28), 10);
   assert.equal(chartXEdgePaddingPx(0, 10), 0);
+  assert.equal(chartXEdgeInsetPx(280, 28), 8);
+  assert.equal(chartXEdgeInsetPx(280, 14), 10);
+  assert.equal(chartXEdgeInsetPx(700, 28), 12);
+  assert.equal(chartXEdgeInsetPx(100, 28), 8);
 });
 
 test("logged fibre follows food days and treats missing as zero", () => {

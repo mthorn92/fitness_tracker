@@ -15,8 +15,8 @@ export type ChartRangeId = (typeof CHART_RANGES)[number]["id"];
 /** Four weeks, ending on the latest day. */
 export const DEFAULT_CHART_RANGE: ChartRangeId = "4w";
 
-/** Plot breathing room: one category slot padded on each side of the visible window. */
-export const CHART_X_EDGE_DAYS = 1;
+/** Half-slot edge on the category axis (visual padding uses chartXEdgeInsetPx). */
+export const CHART_X_EDGE_DAYS = 0.5;
 
 const DAY_MON_LABEL = new Intl.DateTimeFormat("en-AU", {
   day: "numeric",
@@ -82,15 +82,22 @@ export function chartWindowIndices(
 ): { start: number; end: number } {
   if (labelCount <= 0) return { start: 0, end: -1 };
   return {
-    start: Math.max(0, windowStart - edgeDays),
-    end: Math.min(labelCount - 1, windowEnd + edgeDays),
+    start: Math.max(0, Math.floor(windowStart - edgeDays)),
+    end: Math.min(labelCount - 1, Math.ceil(windowEnd + edgeDays)),
   };
 }
 
-/** Horizontal layout padding (px) for one edge day on each side of the plot. */
+/** Full category width (px) on the plot — one index step on the x axis. */
 export function chartXEdgePaddingPx(plotWidthPx: number, labelCount: number): number {
   if (labelCount < 1 || !Number.isFinite(plotWidthPx) || plotWidthPx < 1) return 0;
   return plotWidthPx / labelCount;
+}
+
+/** Diet chart horizontal inset at each end: about half a slot, clamped for mobile. */
+export function chartXEdgeInsetPx(plotWidthPx: number, labelCount: number): number {
+  if (labelCount < 1 || !Number.isFinite(plotWidthPx) || plotWidthPx < 1) return 0;
+  const halfSlot = chartXEdgePaddingPx(plotWidthPx, labelCount) * CHART_X_EDGE_DAYS;
+  return Math.max(8, Math.min(12, halfSlot));
 }
 
 export function isChartRange(value: string | null | undefined): value is ChartRangeId {

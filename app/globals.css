@@ -342,24 +342,34 @@ body {
 
 .deficit-stats {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.85rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem 0;
 }
 
 .deficit-stat {
   min-width: 0;
   container-type: inline-size;
+  padding-right: 6px;
+}
+
+.deficit-stat + .deficit-stat {
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+
+.deficit-stat:last-child {
+  padding-right: 0;
 }
 
 .deficit-stat-label {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
   margin: 0;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: clamp(0.65rem, 11cqi, 0.8rem);
   font-weight: 650;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .deficit-swatch {
@@ -411,44 +421,21 @@ body {
 }
 
 .deficit-stat .big {
-  margin: 0.15rem 0 0;
-  font-size: clamp(0.95rem, 14cqi, 1.25rem);
-  line-height: 1.05;
+  margin: 0.1rem 0 0;
+  font-size: clamp(0.78rem, 11cqi, 1.25rem);
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
 }
 
 .deficit-kg {
-  margin: 0.18rem 0 0;
-  color: var(--ink);
+  margin: 0.1rem 0 0;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
-  font-size: clamp(0.95rem, 12cqi, 1.08rem);
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: clamp(0.65rem, 9cqi, 0.78rem);
+  font-weight: 500;
+  letter-spacing: -0.01em;
   line-height: 1.2;
-}
-
-@container deficit-stats (min-width: 22rem) {
-  .deficit-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: 0;
-  }
-
-  .deficit-stat {
-    padding-right: 8px;
-  }
-
-  .deficit-stat + .deficit-stat {
-    padding-left: 8px;
-    border-left: 1px solid var(--line);
-  }
-
-  .deficit-stat:last-child {
-    padding-right: 0;
-  }
-
-  .deficit-stat-label {
-    min-height: 0;
-    white-space: nowrap;
-  }
 }
 
 @media (min-width: 801px) {
